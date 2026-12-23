@@ -157,6 +157,8 @@ export class HoloStage3D {
   private hitPt = new Vector3();
   private dragIdx = -1;
   private hoverIdx = -1;
+  private tagFocusIdx = -1;
+  private tagFocusAt = 0;
   private hands3d: HoloHands3D;
   private hands: HandData[] = [];
   private handDragIdx = -1;
@@ -794,17 +796,36 @@ export class HoloStage3D {
       }
     }
 
-    // Whisper-clean borderless label only on the hovered/dragged part
+    // Whisper-clean encrypted-decrypting borderless label on the hovered/dragged 3D part
     const focusIdx = this.dragIdx >= 0 ? this.dragIdx : this.handDragIdx >= 0 ? this.handDragIdx : this.hoverIdx;
     if (focusIdx >= 0 && this.parts[focusIdx] && (!this.parts[focusIdx].locked || this.dragIdx >= 0 || this.handDragIdx >= 0)) {
       const p = this.parts[focusIdx];
+      if (focusIdx !== this.tagFocusIdx) {
+        this.tagFocusIdx = focusIdx;
+        this.tagFocusAt = now;
+      }
       const wp = p.group.position.clone().add(p.centroid).applyMatrix4(this.root.matrixWorld).project(this.camera);
       const sx = (wp.x * 0.5 + 0.5) * this.host.clientWidth;
       const sy = (-wp.y * 0.5 + 0.5) * this.host.clientHeight;
-      this.tagEl.textContent = p.def.name;
+      const hexId = (((focusIdx + 1) * 43 + (this.model?.code.charCodeAt(0) || 65)) & 0xff).toString(16).toUpperCase().padStart(2, "0");
+      const fullLabel = `0x${hexId} · ${p.def.name}`;
+      const prog = Math.min(1, (now - this.tagFocusAt) / 220);
+      if (prog < 1) {
+        const glyphs = "0123456789ABCDEF⟁⟠⌬∆Ω#";
+        const lock = Math.floor(fullLabel.length * prog);
+        let scr = "";
+        for (let k = 0; k < fullLabel.length; k++) {
+          const ch = fullLabel[k];
+          scr += k < lock || ch === " " || ch === "·" ? ch : glyphs[(k * 13 + Math.floor(now / 28)) % glyphs.length];
+        }
+        this.tagEl.textContent = scr;
+      } else {
+        this.tagEl.textContent = fullLabel;
+      }
       this.tagEl.style.transform = `translate(${Math.round(sx + 14)}px, ${Math.round(sy - 12)}px)`;
       this.tagEl.style.opacity = "1";
     } else if (this.tagEl.style.opacity !== "0") {
+      this.tagFocusIdx = -1;
       this.tagEl.style.opacity = "0";
     }
 

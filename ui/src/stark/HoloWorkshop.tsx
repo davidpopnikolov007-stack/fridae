@@ -12,6 +12,7 @@ import type { HoloStage3D } from "../graph3d/index";
 import { HOLO_MODELS } from "./holoModels";
 import { labMode, toggleLabMode } from "./StarkHud";
 import { handStatus, stopHands, subscribeHands, toggleHands, type HandData } from "./handTracker";
+import { cipherSignature, useCipherStream, useCipherText } from "./cipher";
 import { playBoot, playComplete, playScan, playTick } from "./sfx";
 
 const summaryCache = new Map<string, string>();
@@ -100,8 +101,31 @@ type PulledNodeInfo = {
   tag: string;
   color: string;
   sentence: string;
+  sig: string;
+  pullSeq: number;
   active: boolean;
 };
+
+function PulledNodeCard({ pulled }: { pulled: PulledNodeInfo }) {
+  const titleCipher = useCipherText(pulled.title, 320, pulled.pullSeq);
+  const descCipher = useCipherText(pulled.sentence, 520, pulled.pullSeq);
+  const busy = titleCipher.decrypting || descCipher.decrypting;
+
+  return (
+    <div class={"wk-node-card" + (pulled.active ? " pulling" : " fading") + (busy ? " decrypting" : "")} role="status" aria-live="polite">
+      <div class="wk-node-cipher" aria-hidden="true">
+        <span>{pulled.sig}</span>
+        <span class={"wk-node-state" + (busy ? " busy" : "")}>{busy ? "DECRYPTING…" : "DECRYPTED"}</span>
+      </div>
+      <div class="wk-node-head">
+        <i class="wk-node-dot" style={{ background: pulled.color, boxShadow: `0 0 10px ${pulled.color}` }} />
+        <strong class={"wk-node-title" + (titleCipher.decrypting ? " cipher-live" : "")}>{titleCipher.display}</strong>
+        <span class="wk-node-tag">{pulled.tag}</span>
+      </div>
+      <p class={"wk-node-desc" + (descCipher.decrypting ? " cipher-live" : "")}>{descCipher.display}</p>
+    </div>
+  );
+}
 
 function HoloStageHost({
   modelId,
@@ -184,6 +208,8 @@ export function HoloWorkshop({
   const activeModel = idx >= 0 ? HOLO_MODELS[idx] : null;
   const totalItems = HOLO_MODELS.length + 1;
   const allLocked = !!activeModel && lockedIds.length === activeModel.parts.length;
+  const dockTitle = useCipherText(activeModel ? activeModel.name : "Neural Cortex", 260, idx);
+  const cipherStream = useCipherStream(!hideRight);
 
   // Route hand tracking frames directly to whichever 3D canvas is active (Brain or 3D Model)
   useEffect(() => {
@@ -235,10 +261,13 @@ export function HoloWorkshop({
       const cached = summaryCache.get(note.path);
       const initialSentence = cached || fallbackOneSentence(note, place, deg);
 
+      const sig = cipherSignature(note.path || note.title);
       setHint("");
       setPulled((prev) => {
-        if (!prev || prev.idx !== nodeIdx || !prev.active) playTick();
-        return { idx: nodeIdx, title: note.title, tag, color, sentence: initialSentence, active: true };
+        const fresh = !prev || prev.idx !== nodeIdx || !prev.active;
+        if (fresh) playTick();
+        const seq = fresh ? (prev?.pullSeq || 0) + 1 : prev.pullSeq;
+        return { idx: nodeIdx, title: note.title, tag, color, sentence: initialSentence, sig, pullSeq: seq, active: true };
       });
 
       if (!cached) {
@@ -305,17 +334,15 @@ export function HoloWorkshop({
       )}
 
       {!hideRight && (
+        <div class="wk-cipher-stamp" aria-hidden="true">
+          <div class="wk-cipher-hex">⟠ {cipherStream.hash}</div>
+          <div class="wk-cipher-meta">{cipherStream.key} · CLASSIFIED</div>
+        </div>
+      )}
+
+      {!hideRight && (
         <div ref={dockRef} class="wk-dock-wrap">
-          {pulled && idx < 0 && (
-            <div class={"wk-node-card" + (pulled.active ? " pulling" : " fading")} role="status" aria-live="polite">
-              <div class="wk-node-head">
-                <i class="wk-node-dot" style={{ background: pulled.color, boxShadow: `0 0 10px ${pulled.color}` }} />
-                <strong class="wk-node-title">{pulled.title}</strong>
-                <span class="wk-node-tag">{pulled.tag}</span>
-              </div>
-              <p class="wk-node-desc">{pulled.sentence}</p>
-            </div>
-          )}
+          {pulled && idx < 0 && <PulledNodeCard pulled={pulled} />}
 
           {!pulled && hint && (
             <div class={"wk-hint" + (hStat.phase === "error" ? " err" : "")} role="status">{hint}</div>
@@ -329,7 +356,7 @@ export function HoloWorkshop({
                 onClick={() => { playTick(); setIdx(-1); setMenuOpen(false); }}
               >
                 <span>Neural Cortex</span>
-                <small>SYNAPSE</small>
+                <small>⟠ SYN-00</small>
               </button>
               {HOLO_MODELS.map((m, i) => (
                 <button
@@ -339,7 +366,7 @@ export function HoloWorkshop({
                   onClick={() => { playTick(); setIdx(i); setMenuOpen(false); }}
                 >
                   <span>{m.name}</span>
-                  <small>{m.code}</small>
+                  <small>⟠ {m.code}</small>
                 </button>
               ))}
             </div>
@@ -348,7 +375,7 @@ export function HoloWorkshop({
           <div class="wk-dock" role="toolbar" aria-label="Hologram switcher">
             <button type="button" class="wk-ico" aria-label="Previous assembly" onClick={() => step(-1)}>‹</button>
             <button type="button" class="wk-pick" onClick={() => { playTick(); setMenuOpen((v) => !v); }}>
-              <span>{activeModel ? activeModel.name : "Neural Cortex"}</span>
+              <span class={dockTitle.decrypting ? "cipher-live" : ""}>{dockTitle.display}</span>
             </button>
             <button type="button" class="wk-ico" aria-label="Next assembly" onClick={() => step(1)}>›</button>
 
