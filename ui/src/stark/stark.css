@@ -185,54 +185,14 @@ html[data-appearance="light"] .wk-root { display: none; }
 .sk-btn:hover { background: rgba(255, 255, 255, 0.08); color: #fff; }
 
 
-/* In-Fursdae 3D Brain Gallery Previews & Encrypted Password Vault */
+/* In-Fursdae 3D Brain Single-Photo Memory Projector & Encrypted Password Vault */
 .bgal-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
 
-/* Ambient floating random photo preview pins anchored onto 3D brain nodes */
-.bgal-pin-photo {
-  position: absolute; left: 0; top: 0; width: 46px; height: 46px;
-  margin: -23px 0 0 -23px; padding: 2px; border-radius: 10px;
-  border: 1px solid rgba(125, 211, 252, 0.45);
-  background: rgba(6, 13, 28, 0.72);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.6), 0 0 14px rgba(56, 189, 248, 0.25);
-  cursor: pointer; overflow: hidden; opacity: 0;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-  will-change: transform;
-}
-.bgal-pin-photo:hover {
-  border-color: rgba(186, 230, 253, 0.92);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75), 0 0 22px rgba(56, 189, 248, 0.55);
-  z-index: 6;
-}
-.bgal-pin-photo img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; display: block; opacity: 0.9; }
-.bgal-pin-scan {
-  position: absolute; inset: 0; pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.08) 0 1px, transparent 1px 4px);
-}
-
-/* Ambient encrypted password-lock markers on random vault nodes */
-.bgal-pin-lock {
-  position: absolute; left: 0; top: 0;
-  margin: -11px 0 0 10px; padding: 2px 7px; border-radius: 999px;
-  display: inline-flex; align-items: center; gap: 4px;
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  background: rgba(14, 12, 8, 0.74);
-  color: #fde68a;
-  font: 600 9px/12px ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: 0.10em;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55), 0 0 12px rgba(251, 191, 36, 0.2);
-  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
-  cursor: pointer; opacity: 0;
-  transition: border-color 140ms ease, background 140ms ease;
-  will-change: transform;
-}
-.bgal-pin-lock:hover { border-color: rgba(251, 191, 36, 0.88); background: rgba(34, 24, 8, 0.88); color: #fffbeb; z-index: 6; }
-
-/* Expanded 3D-tracked holographic photo projection right inside the brain */
+/* Expanded 3D-tracked single holographic photo projection right inside the brain */
 .bgal-proj {
-  position: absolute; left: 0; top: 0; width: 212px;
-  margin: -168px 0 0 -106px; padding: 6px; border-radius: 13px;
-  background: rgba(6, 13, 27, 0.84);
+  position: absolute; left: 0; top: 0; width: 224px;
+  margin: -176px 0 0 -112px; padding: 6px; border-radius: 13px;
+  background: rgba(6, 13, 27, 0.86);
   border: 1px solid rgba(125, 211, 252, 0.45);
   box-shadow: 0 16px 46px rgba(0, 0, 0, 0.72), 0 0 28px rgba(56, 189, 248, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.10);
   -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%);
@@ -248,13 +208,29 @@ html[data-appearance="light"] .wk-root { display: none; }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px;
 }
 .bgal-proj-sig { color: rgba(125, 211, 252, 0.78); letter-spacing: 0.06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bgal-proj-acts { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.bgal-proj-acts { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .bgal-proj-acts button {
   border: 0; background: rgba(255, 255, 255, 0.07); color: rgba(226, 232, 240, 0.88);
   padding: 2px 6px; border-radius: 6px; font-size: 9.5px; cursor: pointer;
 }
 .bgal-proj-acts button:hover { background: rgba(56, 189, 248, 0.25); color: #fff; }
-.bgal-proj-frame { position: relative; width: 100%; height: 132px; border-radius: 8px; overflow: hidden; background: rgba(2, 6, 14, 0.9); }
+.bgal-proj-acts .bgal-proj-x {
+  width: 24px; height: 24px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 7px; font-size: 14px; line-height: 1; font-weight: 600;
+  border: 1px solid rgba(148, 196, 255, 0.22);
+  background: rgba(15, 23, 42, 0.65); color: rgba(226, 232, 240, 0.92);
+  transition: transform 120ms ease, background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+.bgal-proj-acts .bgal-proj-x:hover,
+.bgal-proj-acts .bgal-proj-x.pinch-hover {
+  background: rgba(244, 63, 94, 0.34);
+  border-color: rgba(251, 113, 133, 0.92);
+  color: #fff;
+  transform: scale(1.14);
+  box-shadow: 0 0 16px rgba(244, 63, 94, 0.55);
+}
+.bgal-proj-frame { position: relative; width: 100%; height: 140px; border-radius: 8px; overflow: hidden; background: rgba(2, 6, 14, 0.9); }
 .bgal-proj-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .bgal-proj-scan {
   position: absolute; inset: 0; pointer-events: none;
@@ -263,7 +239,7 @@ html[data-appearance="light"] .wk-root { display: none; }
     linear-gradient(180deg, rgba(56, 189, 248, 0.10) 0%, transparent 28%, transparent 72%, rgba(56, 189, 248, 0.12) 100%);
 }
 
-/* Shared dark frosted backdrop for in-Fursdae password challenge & gallery overlay */
+/* Dark frosted backdrop for in-Fursdae password challenge */
 .bgal-backdrop {
   position: fixed; inset: 0; z-index: 60; pointer-events: auto;
   display: grid; place-items: center; padding: 24px;
@@ -319,76 +295,3 @@ html[data-appearance="light"] .wk-root { display: none; }
 }
 .bgal-link { border: 0; background: transparent; color: #7dd3fc; font-size: 11px; cursor: pointer; padding: 0; }
 .bgal-link:hover { text-decoration: underline; }
-
-/* In-Fursdae Holographic Gallery Picker Overlay */
-.bgal-modal {
-  width: min(820px, 100%); height: min(580px, calc(100vh - 76px));
-  display: flex; flex-direction: column; border-radius: 18px; overflow: hidden;
-  background: rgba(7, 13, 26, 0.94);
-  border: 1px solid rgba(125, 211, 252, 0.28);
-  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.82), 0 0 40px rgba(56, 189, 248, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif;
-}
-.bgal-mhead {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 18px; border-bottom: 1px solid rgba(148, 196, 255, 0.14);
-}
-.bgal-mcode {
-  font: 500 10px/14px ui-monospace, SFMono-Regular, Menlo, monospace;
-  letter-spacing: 0.12em; color: rgba(125, 211, 252, 0.72); margin-bottom: 2px;
-}
-.bgal-mhead h3 { margin: 0; font-size: 14.5px; font-weight: 600; color: #f8fafc; }
-.bgal-mhead h3 span { color: #7dd3fc; font-weight: 500; }
-.bgal-macts { display: flex; align-items: center; gap: 6px; }
-.bgal-mbtn {
-  height: 28px; padding: 0 11px; border-radius: 999px;
-  border: 1px solid rgba(148, 196, 255, 0.22); background: rgba(255, 255, 255, 0.05);
-  color: #e2e8f0; font-size: 11.5px; font-weight: 500; cursor: pointer;
-}
-.bgal-mbtn:hover { background: rgba(56, 189, 248, 0.20); border-color: rgba(125, 211, 252, 0.45); color: #fff; }
-.bgal-mx { width: 28px; padding: 0; font-size: 16px; }
-.bgal-grid {
-  flex: 1; min-height: 0; overflow-y: auto; padding: 14px;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  grid-auto-rows: 108px; gap: 10px;
-}
-.bgal-tile {
-  position: relative; padding: 0; border-radius: 10px; overflow: hidden;
-  border: 1px solid rgba(148, 196, 255, 0.16); background: rgba(3, 7, 16, 0.8);
-  cursor: pointer; transition: transform 130ms ease, border-color 130ms ease, box-shadow 130ms ease;
-}
-.bgal-tile:hover {
-  transform: scale(1.03); border-color: rgba(125, 211, 252, 0.72);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65), 0 0 18px rgba(56, 189, 248, 0.28);
-}
-.bgal-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.bgal-more { grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; padding: 6px 0; }
-.bgal-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; color: rgba(203, 213, 225, 0.78); font-size: 13px; }
-
-/* Subcategory filter tabs inside In-Fursdae Gallery Vault */
-.bgal-tabs {
-  display: flex; align-items: center; gap: 6px; padding: 10px 16px;
-  border-bottom: 1px solid rgba(148, 196, 255, 0.10);
-  overflow-x: auto; flex: none;
-}
-.bgal-tab {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 26px; padding: 0 11px; border-radius: 999px;
-  border: 1px solid rgba(148, 196, 255, 0.16); background: rgba(255, 255, 255, 0.04);
-  color: rgba(203, 213, 225, 0.84); font-size: 11.5px; font-weight: 500;
-  white-space: nowrap; cursor: pointer; transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
-}
-.bgal-tab small { font-size: 10px; opacity: 0.65; font-variant-numeric: tabular-nums; }
-.bgal-tab:hover { background: rgba(255, 255, 255, 0.09); color: #fff; }
-.bgal-tab.on {
-  background: rgba(56, 189, 248, 0.20); border-color: rgba(125, 211, 252, 0.55);
-  color: #f0f9ff; box-shadow: 0 0 14px rgba(56, 189, 248, 0.18);
-}
-.bgal-tab.on small { color: #7dd3fc; opacity: 1; }
-.bgal-tile-cat {
-  position: absolute; left: 5px; bottom: 5px;
-  padding: 1px 6px; border-radius: 6px;
-  background: rgba(5, 10, 22, 0.76); border: 1px solid rgba(148, 196, 255, 0.22);
-  color: rgba(224, 242, 254, 0.92); font-size: 9.5px; font-weight: 550;
-  pointer-events: none; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-}

@@ -205,6 +205,7 @@ export function HoloWorkshop({
   const hStat = handStatus.use();
   const actionRef = useRef({ explode: () => {}, assemble: () => {}, activate: () => {} });
   const stageRef = useRef<HoloStage3D | null>(null);
+  const handInterceptRef = useRef<((hands: HandData[]) => HandData[]) | null>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   const idxRef = useRef(idx);
   idxRef.current = idx;
@@ -220,8 +221,9 @@ export function HoloWorkshop({
   // Route hand tracking frames directly to whichever 3D canvas is active (Brain or 3D Model)
   useEffect(() => {
     const off = subscribeHands((frame) => {
-      const hands: HandData[] = frame.active ? frame.hands : [];
+      let hands: HandData[] = frame.active ? frame.hands : [];
       if (idxRef.current < 0) {
+        if (handInterceptRef.current) hands = handInterceptRef.current(hands);
         map.space?.setHands(hands);
         stageRef.current?.setHands([]);
       } else {
@@ -349,6 +351,7 @@ export function HoloWorkshop({
         active={!activeModel && !hideRight}
         machine={machine}
         pickGuardRef={pickGuardRef}
+        handInterceptRef={handInterceptRef}
         onOpenNote={onOpenNote}
       />
 
