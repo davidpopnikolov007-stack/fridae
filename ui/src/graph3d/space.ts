@@ -158,9 +158,11 @@ export class Space {
   private off: (() => void)[] = []; private v = new Vector3();
   private hands3d: HoloHands3D;
   private hands: HandData[] = [];
-  private handPrev = { x: 0, y: 0, hadPos: false, hadDual: false, dualDist: 0, dualMidX: 0 };
+  private handMode: "none" | "pull" | "swivel" | "zoom" = "none";
+  private handPrev = { x: 0, y: 0, hadPos: false, hadDual: false, dualDist: 0 };
   private handLostAt = 0;
   private handHover = -1;
+  private pullHandIdx = -1;
   private ray = new Raycaster();
   private ndc = new Vector2();
   private pullIdx = -1;
@@ -614,7 +616,49 @@ export class Space {
     const idx = this.pullIdx;
     this.returningNodes.set(idx, [this.pullRest.x, this.pullRest.y, this.pullRest.z]);
     this.pullIdx = -1;
+    this.pullHandIdx = -1;
     this.hooks.pull?.(idx, false, 0);
+  }
+
+  /* Project the 3D brain ellipsoid onto the viewport to distinguish pinching the brain vs pinching the side. */
+  private brainScreenBounds(): { cx: number; cy: number; rx: number; ry: number } | null {
+    const s = this.brainScale;
+    if (s <= 0) return null;
+    this.camera.updateMatrixWorld();
+    const bc = this.brainCenter;
+    const ax = 1.32 * s, ay = 0.96 * s, az = 0.84 * s;
+    const dx = ax * 0.76, dy = ay * 0.76, dz = az * 0.76;
+    const samples: [number, number, number][] = [
+      [ax, 0, 0], [-ax, 0, 0], [0, ay, 0], [0, -ay * 1.12, 0], [0, 0, az], [0, 0, -az],
+      [dx, dy, dz], [dx, dy, -dz], [dx, -dy, dz], [dx, -dy, -dz],
+      [-dx, dy, dz], [-dx, dy, -dz], [-dx, -dy, dz], [-dx, -dy, -dz],
+    ];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    let count = 0;
+    for (const [ox, oy, oz] of samples) {
+      const p = this.project(bc.x + ox, bc.y + oy, bc.z + oz);
+      if (!p) continue;
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+      count++;
+    }
+    if (count < 4) return null;
+    return {
+      cx: (minX + maxX) * 0.5,
+      cy: (minY + maxY) * 0.5,
+      rx: Math.max(44, (maxX - minX) * 0.5),
+      ry: Math.max(44, (maxY - minY) * 0.5),
+    };
+  }
+
+  private isOnBrain(px: number, py: number): { onBrain: boolean; radiusPx: number } {
+    const b = this.brainScreenBounds();
+    if (!b) return { onBrain: false, radiusPx: 76 };
+    const nx = (px - b.cx) / b.rx;
+    const ny = (py - b.cy) / b.ry;
+    return { onBrain: nx * nx + ny * ny <= 1.0, radiusPx: Math.max(b.rx, b.ry) };
   }
 
   private applyHandGestures(dt: number) {
@@ -630,6 +674,7 @@ export class Space {
           this.handHover = -1;
           if (this.hovered >= 0) { this.hovered = -1; this.hooks.hover(-1); }
         }
+        this.handMode = "none";
         this.handPrev.hadPos = false;
         this.handPrev.hadDual = false;
       }
@@ -637,131 +682,146 @@ export class Space {
     }
     this.handLostAt = 0;
 
+    // Collect currently pinching hands with their index into `hands`
+    const pinched: { hand: HandData; idx: number }[] = [];
+    for (let i = 0; i < hands.length; i++) {
+      if (hands[i].pinching) pinched.push({ hand: hands[i], idx: i });
+    }
+
     const c = this.controls;
-    // Two hands: spread/compress to zoom, shift midpoint to gently orbit
-    if (hands.length >= 2) {
+
+    // 1. Not pinching (0 hands pinched): just render the holographic hands peacefully — zero swivel/zoom/pull
+    if (pinched.length === 0) {
       this.releasePulledNode();
-      const h0 = hands[0], h1 = hands[1];
-      const dist = Math.hypot(h1.palmCenter[0] - h0.palmCenter[0], h1.palmCenter[1] - h0.palmCenter[1]);
-      const midX = (h0.palmCenter[0] + h1.palmCenter[0]) * 0.5;
+      this.handMode = "none";
+      this.handPrev.hadPos = false;
+      this.handPrev.hadDual = false;
+      if (this.handHover >= 0 && !this.pointer) {
+        this.handHover = -1;
+        if (this.hovered >= 0) { this.hovered = -1; this.hooks.hover(-1); }
+      }
+      return;
+    }
+
+    // 2. Both hands pinched: hands closer together -> ZOOM IN, hands farther apart -> ZOOM OUT
+    if (pinched.length >= 2) {
+      this.releasePulledNode();
+      this.handMode = "zoom";
+      const h0 = pinched[0].hand, h1 = pinched[1].hand;
+      const dist = Math.hypot(h1.pinchPoint[0] - h0.pinchPoint[0], h1.pinchPoint[1] - h0.pinchPoint[1]);
       if (this.handPrev.hadDual) {
         const dd = dist - this.handPrev.dualDist;
-        if (Math.abs(dd) > 0.002) {
+        if (Math.abs(dd) > 0.0015) {
           this.mine = true; this.anim = null;
           const cur = this.zoomGoal || this.camera.position.distanceTo(c.target);
-          this.zoomGoal = Math.min(c.maxDistance, Math.max(c.minDistance, cur * Math.pow(0.28, dd * 1.45)));
-        }
-        const dMid = midX - this.handPrev.dualMidX;
-        if (Math.abs(dMid) > 0.002) {
-          this.mine = true; this.anim = null;
-          const off = this.v.copy(this.camera.position).sub(c.target);
-          const r = off.length() || 1;
-          const theta = Math.atan2(off.x, off.z) - dMid * 2.8;
-          const phi = Math.acos(Math.max(-0.99, Math.min(0.99, off.y / r)));
-          off.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.cos(theta));
-          this.camera.position.copy(c.target).add(off);
+          // dd < 0 (closer together) => factor < 1 => zoom IN; dd > 0 (farther apart) => factor > 1 => zoom OUT
+          this.zoomGoal = Math.min(c.maxDistance, Math.max(c.minDistance, cur * Math.exp(dd * 2.6)));
         }
       }
       this.handPrev.dualDist = dist;
-      this.handPrev.dualMidX = midX;
       this.handPrev.hadDual = true;
       this.handPrev.hadPos = false;
       return;
     }
     this.handPrev.hadDual = false;
 
-    // Single hand: open hand targets brain nodes; pinch grabs & pulls a brain node (or orbits empty space)
-    const h = hands[0];
+    // 3. Single hand pinched:
+    //    - Pinching on the brain model itself => grab & pull the nearest brain node
+    //    - Pinching on the side of the screen (outside the brain) => swivel the brain smoothly
+    const { hand: h, idx: hIdx } = pinched[0];
     const W = Math.max(1, this.host.clientWidth), H = Math.max(1, this.host.clientHeight);
     const px = h.pinchPoint[0] * W;
     const py = h.pinchPoint[1] * H;
     const nx = h.pinchPoint[0] * 2 - 1;
     const ny = -(h.pinchPoint[1] * 2 - 1);
 
-    if (h.pinching) {
-      if (this.pullIdx < 0) {
-        const hit = this.hitNear(px, py, 78);
-        if (hit >= 0) {
-          this.pullIdx = hit;
-          const savedRest = this.returningNodes.get(hit);
-          if (savedRest) {
-            this.pullRest.set(savedRest[0], savedRest[1], savedRest[2]);
-            this.returningNodes.delete(hit);
-          } else {
-            this.pullRest.set(this.pos[hit * 3], this.pos[hit * 3 + 1], this.pos[hit * 3 + 2]);
-          }
-          this.camera.getWorldDirection(this.pullCamDir);
-          this.pullPlane.setFromNormalAndCoplanarPoint(this.pullCamDir.clone().negate(), this.pullRest);
-          this.ndc.set(nx, ny);
-          this.ray.setFromCamera(this.ndc, this.camera);
-          if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
-            this.pullOffset.set(
-              this.pos[hit * 3] - this.pullHit.x,
-              this.pos[hit * 3 + 1] - this.pullHit.y,
-              this.pos[hit * 3 + 2] - this.pullHit.z,
-            );
-          } else {
-            this.pullOffset.set(0, 0, 0);
-          }
-          this.handHover = hit;
-          if (this.hovered !== hit) { this.hovered = hit; this.hooks.hover(hit); }
-          this.fireCascade([this.pullRest.x, this.pullRest.y, this.pullRest.z], 1.25);
-          this.hooks.pull?.(hit, true, 0);
-        } else if (this.handPrev.hadPos) {
-          // Pinch empty space to orbit the brain smoothly
-          const dx = h.palmCenter[0] - this.handPrev.x;
-          const dy = h.palmCenter[1] - this.handPrev.y;
-          if (Math.abs(dx) > 0.0018 || Math.abs(dy) > 0.0018) {
-            this.mine = true; this.anim = null;
-            const off = this.v.copy(this.camera.position).sub(c.target);
-            const r = off.length() || 1;
-            const theta = Math.atan2(off.x, off.z) - dx * 4.0;
-            let phi = Math.acos(Math.max(-0.99, Math.min(0.99, off.y / r))) - dy * 2.8;
-            phi = Math.max(0.18, Math.min(Math.PI - 0.18, phi));
-            off.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.cos(theta));
-            this.camera.position.copy(c.target).add(off);
-          }
+    if (this.handMode === "none" || this.handMode === "zoom") {
+      const { onBrain, radiusPx } = this.isOnBrain(px, py);
+      const directHit = this.hitNear(px, py, 44);
+      const hit = onBrain ? this.hitNear(px, py, Math.max(96, radiusPx * 1.45)) : directHit;
+      if ((onBrain || directHit >= 0) && hit >= 0) {
+        this.handMode = "pull";
+        this.pullIdx = hit;
+        this.pullHandIdx = hIdx;
+        const savedRest = this.returningNodes.get(hit);
+        if (savedRest) {
+          this.pullRest.set(savedRest[0], savedRest[1], savedRest[2]);
+          this.returningNodes.delete(hit);
+        } else {
+          this.pullRest.set(this.pos[hit * 3], this.pos[hit * 3 + 1], this.pos[hit * 3 + 2]);
         }
-      } else {
-        // Actively pulling the grabbed brain node along elastic neural tension
+        this.camera.getWorldDirection(this.pullCamDir);
+        this.pullPlane.setFromNormalAndCoplanarPoint(this.pullCamDir.clone().negate(), this.pullRest);
         this.ndc.set(nx, ny);
         this.ray.setFromCamera(this.ndc, this.camera);
         if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
-          const desired = this.pullHit.add(this.pullOffset);
-          const delta = desired.sub(this.pullRest);
-          const maxPull = Math.max(85, (this.brainScale || 160) * 0.78);
-          const dist = delta.length();
-          const stretched = dist > 1e-4 ? maxPull * Math.tanh(dist / maxPull) : 0;
-          if (dist > 1e-4) delta.multiplyScalar(stretched / dist);
-          // Lift slightly forward toward the camera as the node is pulled out of the cortex
-          this.camera.getWorldDirection(this.pullCamDir);
-          const tx = this.pullRest.x + delta.x - this.pullCamDir.x * stretched * 0.28;
-          const ty = this.pullRest.y + delta.y - this.pullCamDir.y * stretched * 0.28;
-          const tz = this.pullRest.z + delta.z - this.pullCamDir.z * stretched * 0.28;
-          const k = 1 - Math.exp(-sec * 18);
-          const o = this.pullIdx * 3;
-          this.pos[o] += (tx - this.pos[o]) * k;
-          this.pos[o + 1] += (ty - this.pos[o + 1]) * k;
-          this.pos[o + 2] += (tz - this.pos[o + 2]) * k;
-          this.moved();
-          this.hooks.pull?.(this.pullIdx, true, Math.min(1, stretched / maxPull));
+          this.pullOffset.set(
+            this.pos[hit * 3] - this.pullHit.x,
+            this.pos[hit * 3 + 1] - this.pullHit.y,
+            this.pos[hit * 3 + 2] - this.pullHit.z,
+          );
+        } else {
+          this.pullOffset.set(0, 0, 0);
         }
-      }
-    } else {
-      this.releasePulledNode();
-      const hit = this.hitNear(px, py, 56);
-      if (hit !== this.handHover) {
         this.handHover = hit;
-        if (!this.pointer && this.hovered !== hit) {
-          this.hovered = hit;
-          this.hooks.hover(hit);
-        }
+        if (this.hovered !== hit) { this.hovered = hit; this.hooks.hover(hit); }
+        this.fireCascade([this.pullRest.x, this.pullRest.y, this.pullRest.z], 1.25);
+        this.hooks.pull?.(hit, true, 0);
+      } else {
+        // Pinched on the side of the screen (outside the brain) -> lock into swivel mode
+        this.handMode = "swivel";
+        this.handPrev.x = h.pinchPoint[0];
+        this.handPrev.y = h.pinchPoint[1];
+        this.handPrev.hadPos = true;
       }
+      return;
     }
 
-    this.handPrev.x = h.palmCenter[0];
-    this.handPrev.y = h.palmCenter[1];
-    this.handPrev.hadPos = true;
+    if (this.handMode === "pull" && this.pullIdx >= 0) {
+      this.pullHandIdx = hIdx;
+      this.ndc.set(nx, ny);
+      this.ray.setFromCamera(this.ndc, this.camera);
+      if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
+        const desired = this.pullHit.add(this.pullOffset);
+        const delta = desired.sub(this.pullRest);
+        const maxPull = Math.max(85, (this.brainScale || 160) * 0.78);
+        const dist = delta.length();
+        const stretched = dist > 1e-4 ? maxPull * Math.tanh(dist / maxPull) : 0;
+        if (dist > 1e-4) delta.multiplyScalar(stretched / dist);
+        this.camera.getWorldDirection(this.pullCamDir);
+        const tx = this.pullRest.x + delta.x - this.pullCamDir.x * stretched * 0.28;
+        const ty = this.pullRest.y + delta.y - this.pullCamDir.y * stretched * 0.28;
+        const tz = this.pullRest.z + delta.z - this.pullCamDir.z * stretched * 0.28;
+        const k = 1 - Math.exp(-sec * 18);
+        const o = this.pullIdx * 3;
+        this.pos[o] += (tx - this.pos[o]) * k;
+        this.pos[o + 1] += (ty - this.pos[o + 1]) * k;
+        this.pos[o + 2] += (tz - this.pos[o + 2]) * k;
+        this.moved();
+        this.hooks.pull?.(this.pullIdx, true, Math.min(1, stretched / maxPull));
+      }
+      return;
+    }
+
+    if (this.handMode === "swivel") {
+      if (this.handPrev.hadPos) {
+        const dx = h.pinchPoint[0] - this.handPrev.x;
+        const dy = h.pinchPoint[1] - this.handPrev.y;
+        if (Math.abs(dx) > 0.0012 || Math.abs(dy) > 0.0012) {
+          this.mine = true; this.anim = null;
+          const off = this.v.copy(this.camera.position).sub(c.target);
+          const r = off.length() || 1;
+          const theta = Math.atan2(off.x, off.z) - dx * 4.4;
+          let phi = Math.acos(Math.max(-0.99, Math.min(0.99, off.y / r))) - dy * 3.1;
+          phi = Math.max(0.18, Math.min(Math.PI - 0.18, phi));
+          off.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.cos(theta));
+          this.camera.position.copy(c.target).add(off);
+        }
+      }
+      this.handPrev.x = h.pinchPoint[0];
+      this.handPrev.y = h.pinchPoint[1];
+      this.handPrev.hadPos = true;
+    }
   }
 
   private stepPullReturns(dt: number): boolean {
@@ -935,7 +995,8 @@ export class Space {
       const o = this.pullIdx * 3;
       grabPt = this.pullWorld.set(this.pos[o], this.pos[o + 1], this.pos[o + 2]);
     }
-    this.hands3d.update(this.camera, this.hands, now / 1000, sec, this.host.clientHeight, grabPt, grabPt ? 0 : -1);
+    const dualZooming = this.handMode === "zoom";
+    this.hands3d.update(this.camera, this.hands, now / 1000, sec, this.host.clientHeight, grabPt, grabPt ? this.pullHandIdx : -1, dualZooming);
     this.renderer.render(this.scene, this.camera);
     if (layout) { this.place(); this.placed = now; }
     this.drawn++;

@@ -349,6 +349,7 @@ export class HoloHands3D {
     viewportHeightPx: number,
     grabTargetWorld?: Vector3 | null,
     grabHandIdx = -1,
+    showDualTether = true,
   ) {
     camera.updateMatrixWorld();
     camera.getWorldDirection(this.fwd);
@@ -510,7 +511,7 @@ export class HoloHands3D {
     }
 
     // Two-hand dual-strand spread/compress plasma tether + midpoint calibration ring
-    if (activePalms.length === 2) {
+    if (showDualTether && activePalms.length === 2) {
       const a = activePalms[0], b = activePalms[1];
       const N = 24;
       for (let i = 0; i < N; i++) {

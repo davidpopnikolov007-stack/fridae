@@ -269,8 +269,8 @@ export function HoloWorkshop({
       return () => window.clearTimeout(t);
     }
     if (hStat.phase === "active") {
-      setHint(idx < 0 ? "Pinch any brain node to pull & inspect" : "Pinch parts to assemble · Spread both hands to explode");
-      const t = window.setTimeout(() => setHint(""), 4200);
+      setHint(idx < 0 ? "Pinch brain to pull a node · Pinch side to swivel · Pinch both hands to zoom" : "Pinch parts to assemble · Spread both hands to explode");
+      const t = window.setTimeout(() => setHint(""), 4600);
       return () => window.clearTimeout(t);
     }
     if (hStat.phase === "off") setHint("");
