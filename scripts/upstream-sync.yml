@@ -1,0 +1,79 @@
+# Automatically sync upstream aprilfridae/fridae into this fork and trigger a rolling dev build.
+name: Upstream Auto-Sync
+
+on:
+  schedule:
+    # Check upstream every 4 hours
+    - cron: "0 */4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+
+      - name: Configure git
+        run: |
+          git config user.name "fridae-fork-sync[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/aprilfridae/fridae.git
+          git fetch upstream main
+
+      - name: Check for upstream changes
+        id: check
+        run: |
+          BEHIND=$(git rev-list --count HEAD..upstream/main)
+          UP_SHA=$(git rev-parse --short upstream/main)
+          echo "behind=$BEHIND" >> "$GITHUB_OUTPUT"
+          echo "up_sha=$UP_SHA" >> "$GITHUB_OUTPUT"
+          echo "Fork is $BEHIND commit(s) behind upstream/main ($UP_SHA)."
+
+      - name: Merge upstream/main into main
+        if: steps.check.outputs.behind != '0'
+        id: merge
+        run: |
+          if git merge --no-edit upstream/main; then
+            echo "status=merged" >> "$GITHUB_OUTPUT"
+          else
+            git merge --abort || true
+            echo "status=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push merged main and trigger Dev Sync build
+        if: steps.merge.outputs.status == 'merged'
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+        run: |
+          git push origin main
+          # Trigger rolling dev build so installed fork apps auto-update immediately
+          gh workflow run dev-sync.yml --ref main || true
+
+      - name: Open conflict PR if automatic merge failed
+        if: steps.merge.outputs.status == 'conflict'
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN || github.token }}
+          UP_SHA: ${{ steps.check.outputs.up_sha }}
+        run: |
+          BRANCH="upstream-sync/${UP_SHA}"
+          git checkout -b "$BRANCH" upstream/main
+          git push --force-with-lease origin "$BRANCH"
+          gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "Upstream sync (${UP_SHA}) — manual conflict resolution needed" \
+            --body "Automated merge from \`aprilfridae/fridae@main\` (\`${UP_SHA}\`) hit a merge conflict with fork customizations. Resolve conflicts in this PR to keep the fork up to date." \
+            || true

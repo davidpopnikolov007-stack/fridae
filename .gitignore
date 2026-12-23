@@ -32,3 +32,4 @@ tests/scale_bench/.cache/
 # the README clips recorder's frames and Chrome profile (tests/remote-page/clips)
 tests/remote-page/clips/out/
 tests/remote-page/clips/prof/
+.DS_Store

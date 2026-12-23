@@ -157,27 +157,46 @@ function projectOf(i: number, up: Map<number, number>) {
 function look() {
   const sp = og.space; if (!sp || !g3) return;
   const nodes = og.nodes, projs = nodes.map((n, i) => (n.kind === "project" ? i : -1)).filter((i) => i >= 0);
-  const accent = g3.accentColor(), ink = g3.inkColor(), up = new Map<number, number>();
+  const lit = g3.light(), accent = g3.accentColor(), ink = g3.inkColor(), up = new Map<number, number>();
   for (const [a, b] of og.links) up.set(og.index.get(b)!, og.index.get(a)!);
   const near = new Set<number>();
   if (og.hover >= 0) { near.add(og.hover); for (const [a, b] of og.links) { const ia = og.index.get(a)!, ib = og.index.get(b)!; if (ia === og.hover) near.add(ib); if (ib === og.hover) near.add(ia); } }
   const placeIdx = new Map(projs.map((p, k) => [p, k])), group = new Int32Array(nodes.length).fill(-1);
   nodes.forEach((n, i) => {
-    const p = n.kind === "step" ? -1 : n.kind === "code" ? (og.index.get(n.of!) ?? -1) : projectOf(i, up), c = p >= 0 ? accent : ink;
-    if (p >= 0) group[i] = placeIdx.get(p)!;
-    const pale = n.kind === "expert" ? 0.3 : 0;
+    const p = n.kind === "step" ? -1 : n.kind === "code" ? (og.index.get(n.of!) ?? -1) : projectOf(i, up);
+    const pk = p >= 0 ? (placeIdx.get(p) ?? 0) : -1;
+    if (pk >= 0) group[i] = pk;
+    const pal = pk >= 0 && !lit ? g3.paletteFor(pk) : null;
+    const c = lit
+      ? (p >= 0 ? accent : ink)
+      : n.kind === "step" || n.busy ? [1.0, 0.48, 0.88]
+      : pal ? (n.kind === "project" ? pal.core : n.kind === "code" ? pal.accent : pal.core)
+      : [0.46, 0.84, 1.0];
+    const pale = n.kind === "expert" ? 0.25 : 0;
     sp.col[i * 3] = c[0] + (1 - c[0]) * pale; sp.col[i * 3 + 1] = c[1] + (1 - c[1]) * pale; sp.col[i * 3 + 2] = c[2] + (1 - c[2]) * pale;
-    sp.size[i] = SIZE[n.kind] + (n.remote ? 3 : 0) + (n.weight || 0) * (n.kind === "project" ? 2 : 1.4);
-    const shade = (n.kind === "code" ? (n.remote ? 0.8 : 0.6) : n.kind === "saved" ? 0.32 : n.kind === "step" ? 0.6 : n.busy ? 1 : n.kind === "project" ? 0.8 : 0.72) * (n.swarm === "parked" && !n.busy ? 0.45 : 1);
+    sp.size[i] = SIZE[n.kind] + (n.remote ? 3 : 0) + (n.weight || 0) * (n.kind === "project" ? 2.2 : 1.4);
+    sp.shape[i] = n.kind === "project" || n.kind === "step" ? 1 : 0;
+    const shade = (n.kind === "code" ? (n.remote ? 0.85 : 0.65) : n.kind === "saved" ? 0.42 : n.kind === "step" ? 0.92 : n.busy ? 1 : n.kind === "project" ? 0.96 : 0.82) * (n.swarm === "parked" && !n.busy ? 0.45 : 1);
     sp.alpha[i] = shade * (og.hover < 0 || near.has(i) ? 1 : 0.18);
-    sp.fx[i * 2] = n.busy ? 1 : 0; sp.fx[i * 2 + 1] = n.swarm === "verifying" ? 1 : 0;
+    sp.fx[i * 2] = n.busy ? 1 : n.kind === "project" && !lit ? 0.42 : 0;
+    sp.fx[i * 2 + 1] = n.kind === "project" && !lit ? 0.95 : n.busy || n.swarm === "verifying" ? 0.8 : 0;
   });
-  sp.setClouds(group, projs.map(() => accent));
+  sp.setClouds(
+    group,
+    projs.map((_, k) => (lit ? accent : g3.paletteFor(k).nebula)),
+    projs.map((_, k) => (lit ? accent : g3.paletteFor(k).accent)),
+  );
   const hc = og.hover >= 0 ? [sp.col[og.hover * 3], sp.col[og.hover * 3 + 1], sp.col[og.hover * 3 + 2]] : ink;
   og.links.forEach(([a, b], e) => {
     const ia = og.index.get(a)!, ib = og.index.get(b)!, on = og.hover >= 0 && near.has(ia) && near.has(ib);
-    const al = on ? 0.6 : og.hover >= 0 ? 0.03 : nodes[ib].kind === "code" ? 0.05 : nodes[ia].busy || nodes[ib].busy ? 0.22 : 0.1, c = on ? hc : ink;
-    for (let end = 0; end < 2; end++) { const o = e * 8 + end * 4; sp.lcol[o] = c[0]; sp.lcol[o + 1] = c[1]; sp.lcol[o + 2] = c[2]; sp.lcol[o + 3] = al; }
+    const active = nodes[ia].busy || nodes[ib].busy;
+    const al = on ? 0.82 : og.hover >= 0 ? 0.03 : nodes[ib].kind === "code" ? (lit ? 0.05 : 0.16) : active ? (lit ? 0.25 : 0.62) : (lit ? 0.1 : 0.30);
+    for (let end = 0; end < 2; end++) {
+      const idx = end ? ib : ia;
+      const c = on ? hc : lit ? ink : [sp.col[idx * 3], sp.col[idx * 3 + 1], sp.col[idx * 3 + 2]];
+      const o = e * 8 + end * 4;
+      sp.lcol[o] = c[0]; sp.lcol[o + 1] = c[1]; sp.lcol[o + 2] = c[2]; sp.lcol[o + 3] = al;
+    }
   });
   const short = (t: string) => (t.length > 30 ? t.slice(0, 29) + "…" : t);
   const labels = projs.filter((i) => i !== og.hover).map((i) => ({ i, text: short(nodes[i].label), cls: "proj", rank: 1 }));

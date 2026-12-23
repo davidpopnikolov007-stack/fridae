@@ -39,6 +39,7 @@ import { codePointCount, isInlinePasteShortcut, isSideChatDraft, pastedTextFile,
 import { acceptSuggestion, dismissSuggestion, recallKey, stashDraft, stashed, suggestionOf, takeStashed } from "./assist";
 import { shortAgo } from "../sidebar/badge";
 import { VoiceBar, VoiceDraft } from "./VoiceBar";
+import { NeuralOrb } from "./NeuralOrb";
 import { ComposerActions, DraftMic } from "./ComposerActions";
 import { V, cancelVoice } from "./voiceNote";
 import { openRoutines, openSetup } from "../windows";
@@ -815,9 +816,7 @@ export function Dock({ agent, relayoutRef }: { agent?: AgentComposer; relayoutRe
         <BtwCard key={p?.id || ""} p={p} hide={hits.length > 0 || popOn} />
         <Sprout open={(v.on || v.phase === "transcribing") && hits.length === 0 && !popOn} id="voice-wrap" cls="voice-sprout" kind="voice">
           <div class="voice-bar" role="status" aria-live="polite">
-            <span class={"v-wave" + (v.phase === "speaking" ? " speaking" : "")} aria-hidden="true">
-              {v.bars.map((b, i) => <i key={i} style={{ transform: `scaleY(${b})` }} />)}
-            </span>
+            <NeuralOrb size={36} mode="voice" bars={v.bars} />
             <span class="v-copy">
               {v.status ? v.status
                 : v.phase === "transcribing" ? "Transcribing…"

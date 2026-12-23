@@ -12,6 +12,7 @@ import { openSetup } from "../windows";
 import { PAGES } from "../settings/nav";
 import { OLDER, SHORTCUTS, label, labelOf, type Cmd } from "./keys";
 import { pal, palView, closePalette, openPalette, type Mode } from "./state";
+import { playRadar, playTick } from "../stark/sfx";
 import { exportCurrent, leaveWindows, run } from "./commands";
 import { findClose, findOpen } from "../chat/Find";
 import { head } from "../chat/Head";
@@ -201,7 +202,7 @@ export function PaletteBody({ drawer }: { drawer?: boolean }) {
   }, [st.mode, st.n]);
   if (!st.open && !drawer) return null;
 
-  const move = (n: number) => { slide(false, n > sel ? 1 : -1); setAt(n); };
+  const move = (n: number) => { if (n !== sel) playTick(); slide(false, n > sel ? 1 : -1); setAt(n); };
   const go = (it: Item | undefined) => {
     if (!it || !st.open || picked) return;
     if (it.key === "a:searchAll" || it.key === "a:keys") { it.go(); return; }
@@ -224,9 +225,15 @@ export function PaletteBody({ drawer }: { drawer?: boolean }) {
   let i = -1;
   const none = q.trim() && !flat.length && !looking, qq = q.replace(/"/g, "");
   return (
-    <div class={"pal pal-" + st.mode + (drawer ? " in-drawer" : " boxed")} role="dialog" aria-modal={drawer ? undefined : "true"} aria-label={PLACE[st.mode]}>
+    <div class={"pal pal-" + st.mode + (drawer ? " in-drawer" : " boxed") + (looking ? " scanning" : "")} role="dialog" aria-modal={drawer ? undefined : "true"} aria-label={PLACE[st.mode]}>
+      {!drawer && <span class="pal-scan" aria-hidden="true" />}
       <div class="pal-in">
-        {st.mode === "keys" ? I.keys : I.find}
+        {!drawer ? (
+          <span class="pal-radar" aria-hidden="true">
+            <span class="pal-radar-sweep" />
+            <span class="pal-radar-blip" />
+          </span>
+        ) : (st.mode === "keys" ? I.keys : I.find)}
         <button class={"pal-chip" + (st.mode !== "all" ? " on" : "")} ref={chip} tabIndex={-1} aria-hidden={st.mode === "all" ? "true" : undefined} title="Back to everything" onClick={() => openPalette("all")}><span>{chipText.current}</span></button>
         <input ref={input} value={q} aria-label={PLACE[st.mode]} placeholder={PLACE[st.mode]} spellcheck={false} autocomplete="off" role="combobox" aria-expanded="true" aria-controls="pal-list" readOnly={!st.open} aria-activedescendant={flat[sel] ? "pal-" + sel : undefined} onInput={(e) => { setQ((e.target as HTMLInputElement).value); setAt(0); }} onKeyDown={key} />
         {looking && <span class="pal-spin" aria-label="Looking in every chat" />}
@@ -267,7 +274,7 @@ palView.Body = PaletteBody;
 
 export function Palette() {
   const st = pal.use();
-  useEffect(() => { if (st.open && st.host) { findClose(); changesClose(); head.closeConv(); } }, [st.n]);
+  useEffect(() => { if (st.open) playRadar(); if (st.open && st.host) { findClose(); changesClose(); head.closeConv(); } }, [st.n]);
   if (!st.open || st.host) return null;
   return <div class="pal-wrap" onMouseDown={(e) => { if (e.target === e.currentTarget) closePalette(true); }}><PaletteBody /></div>;
 }

@@ -1,18 +1,15 @@
 <div align="center">
 
-<img src="ui/fridae-icon.png" width="96" alt="Fridae" />
+<img src="ui/fridae-icon.png" width="96" alt="Fursdae" />
 
-# Fridae
+# Fursdae — UI Update for Fridae
 
-**Every AI that codes for you, in one place.**
+**A refreshed, frameless futuristic UI update for the original [Fridae](https://github.com/aprilfridae/fridae) desktop app.**
 
-Claude Code, Gemini, Cursor, Codex and OpenCode in one place: projects, chats, a team of helpers working at
-the same time, your notes and skills, and a map of everything you know. You say what you want in plain words,
-and it shows you what it did.
+Built directly on top of the original Rust + Preact Fridae workspace with a cleaner, clutter-free dark glass aesthetic, an interactive 3D Neural Knowledge Map, 10 Blender-sculpted 3D holographic models with drag-and-snap assembly, and a single minimalist floating dock.
 
-A clean-room Rust + Preact fork of [T3 Code](https://github.com/pingdotgg/t3code) (not affiliated with T3 Tools Inc.; see [`THIRD_PARTY.md`](THIRD_PARTY.md)).
+A fork of [aprilfridae/fridae](https://github.com/aprilfridae/fridae) (clean-room Rust + Preact fork of [T3 Code](https://github.com/pingdotgg/t3code); see [`THIRD_PARTY.md`](THIRD_PARTY.md)).
 
-[![Latest release](https://img.shields.io/github/v/release/aprilfridae/fridae?style=flat-square&label=release&color=111112)](../../releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-111112?style=flat-square)
 ![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon-111112?style=flat-square)
 ![Linux](https://img.shields.io/badge/Linux-x86__64-111112?style=flat-square)
@@ -20,8 +17,19 @@ A clean-room Rust + Preact fork of [T3 Code](https://github.com/pingdotgg/t3code
 
 </div>
 
+## What's in this UI update
+
+- **Minimalist Frameless Interface** — Consolidated floating glass capsule controls, reduced HUD clutter, and Fullscreen Lab Mode (`⌘⇧F`).
+- **3D Neural Cortex** — Interactive Three.js 3D Knowledge Map with live cortical firing waves and smooth orbit controls.
+- **3D Holographic Workshop** — 10 sculpted 3D holographic assemblies with exploded views, drag-and-snap part sockets, and Fresnel/scanline WebGL shaders.
+- **Tactical Command Palette & Micro-SFX** — Upgraded `⌘K` palette styling with subtle Web Audio UI feedback.
+
+## Build the UI
+
+```bash
+python3 ui/build.py
+```
+
 ## Build a plugin
 
 [Plugin SDK and quickstart](official-plugins/README.md) · [TypeScript controls](official-plugins/sdk/index.ts) · [Rust backend](official-plugins/sdk/backend.rs)
-
-Create a working plugin with `python3 official-plugins/plugin.py new field-notes`. The generator gives you a manifest, a Settings page and a native command handler. Vault, Roblox and Shorts use the same SDK.

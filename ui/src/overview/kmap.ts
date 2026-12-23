@@ -16,7 +16,7 @@ export function shown(g: Graph): { g: Graph; at: Int32Array } {
   return { g: { ...g, notes, links: g.links.filter(([a, b]) => at[a] >= 0 && at[b] >= 0).map(([a, b]) => [at[a], at[b]] as [number, number]) }, at };
 }
 
-const CHARGE = 420, ANCHOR_K = 0.08, SPREAD = 0.95, REST_KEY = "fridae.kmap.rest", REST_V = 1;
+const CHARGE = 340, ANCHOR_K = 0.11, SPREAD = 0.78, REST_KEY = "fridae.kmap.rest", REST_V = 2;
 let rest: Map<string, [number, number, number]> | null = null;
 function restAt() {
   if (rest) return rest;
@@ -59,6 +59,8 @@ export class KnowledgeMap {
   near: number[][] = []; strong: Uint8Array;
   private placed = false; private planned: number[] = []; private kept = false; private disposed = false;
   private clock = { last: 0, acc: 0 }; private off: (() => void)[] = [];
+  private pulseTimer = 0; private lastSteps = 0; private pulseCycle = 0;
+  lastPulseAt = 0; activeLobe = "";
   onPick: (i: number) => void; onHover: (i: number) => void;
   get groups() { return this.cats; }
 
@@ -107,10 +109,10 @@ export class KnowledgeMap {
     this.layout = new m.Layout({ charge: CHARGE, center: 0, linkK: 0.018, groupK: 0.006, damping: 0.84, hot: 140, cool: 0.984, theta: 1 });
     const mass = Array.from(this.degree, (d) => 1 + Math.sqrt(d) * 0.35);
     const secR = this.planned = this.secs.map((s) => Math.max(14, SPREAD * Math.cbrt(CHARGE * s.notes.reduce((w, i) => w + mass[i], 0) / ANCHOR_K)));
-    const catPack = this.catSecs.map((list) => m.pack(list.map((s) => secR[s]), 50 + 0.7 * Math.max(...list.map((s) => secR[s]))));
-    const cats = ring(catPack.map((p) => p.r), 120);
+    const catPack = this.catSecs.map((list) => m.pack(list.map((s) => secR[s]), 32 + 0.5 * Math.max(...list.map((s) => secR[s]))));
+    const brain = m.brainLobeAnchors(catPack.map((p) => p.r));
     const anchorOf = new Float64Array(this.secs.length * 3);
-    this.catSecs.forEach((list, k) => list.forEach((s, j) => { for (let d = 0; d < 3; d++) anchorOf[s * 3 + d] = cats.at[k * 3 + d] + catPack[k].at[j * 3 + d]; }));
+    this.catSecs.forEach((list, k) => list.forEach((s, j) => { for (let d = 0; d < 3; d++) anchorOf[s * 3 + d] = brain.at[k * 3 + d] + catPack[k].at[j * 3 + d] * 0.55; }));
     const anchor = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) anchor[i * 3 + d] = anchorOf[this.secOf[i] * 3 + d];
     let s = 12345; const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647) * 2 - 1;
@@ -134,10 +136,59 @@ export class KnowledgeMap {
         labels: () => this.names(), label: (key) => this.press(key),
       });
     } catch { return false; }
-    this.space.setNodes(this.layout.pos, n); this.space.setLinks(flat); this.look();
+    this.space.setNodes(this.layout.pos, n); this.space.setLinks(flat); this.space.setBrainMode(brain.scale); this.look();
     onEv(this.off, window, "themechange", () => this.look());
     onEv(this.off, document, "visibilitychange", () => this.wake());
+    this.off.push(store.subscribe(() => this.onActivity()));
+    this.pulseTimer = window.setInterval(() => this.idlePulse(), 3400);
     this.space.need(); return true;
+  }
+
+  private onActivity() {
+    if (!this.seen() || !this.space) return;
+    const s = store.get();
+    let totalSteps = 0;
+    for (const k in s.steps) totalSteps += s.steps[k]?.n || 0;
+    if (totalSteps > this.lastSteps) {
+      this.lastSteps = totalSteps;
+      const busyChat = s.chats.find((c) => c.busy);
+      const hint = ((busyChat?.name || "") + " " + (busyChat?.project || "")).toLowerCase();
+      let targetCat = this.cats.findIndex((c) => hint.includes(c.toLowerCase()));
+      if (targetCat < 0) targetCat = (this.pulseCycle++) % Math.max(1, this.cats.length);
+      this.fireLobe(targetCat, 1.3);
+    }
+  }
+
+  private idlePulse() {
+    if (!this.seen() || !this.space || this.still) return;
+    const busy = store.get().chats.filter((c) => c.busy).length;
+    const c = (this.pulseCycle++) % Math.max(1, this.cats.length);
+    this.fireLobe(c, busy > 0 ? 1.15 : 0.62);
+  }
+
+  fireLobe(c: number, intensity = 1) {
+    if (!this.space) return;
+    if (!this.placed) this.clusters();
+    const idx = Math.max(0, Math.min(this.cats.length - 1, c));
+    const origin = this.cats.length ? this.catAt.subarray(idx * 3, idx * 3 + 3) : [0, 0, 0];
+    this.activeLobe = this.cats[idx] || "Cortex";
+    this.lastPulseAt = performance.now();
+    this.space.fireCascade(origin, intensity);
+  }
+
+  triggerBoot() {
+    this.space?.triggerBoot();
+    this.fireLobe(0, 1.35);
+  }
+
+  telemetry() {
+    const s = store.get();
+    const busyChats = s.chats.filter((c) => c.busy).length;
+    let totalSteps = 0;
+    for (const k in s.steps) totalSteps += s.steps[k]?.n || 0;
+    const recentPulse = Math.max(0, 1 - (performance.now() - this.lastPulseAt) / 1400);
+    const loadPct = Math.min(99, Math.round(22 + busyChats * 24 + recentPulse * 18 + Math.min(16, (totalSteps % 12) * 1.4)));
+    return { busyChats, totalSteps, synapses: this.g.notes.length, links: this.g.links.length, loadPct, activeLobe: this.activeLobe || this.cats[0] || "Cortex", recentPulse };
   }
 
   wake() { if (!this.space) return; this.clock.last = 0; if (this.seen()) this.space.need(); else this.space.sleep(); }
@@ -192,7 +243,9 @@ export class KnowledgeMap {
     this.regrow(inCat);
     this.cats.forEach((name, c) => {
       const n = this.catSecs[c].reduce((t, s) => t + this.secs[s].notes.length, 0), cnt = `${n} ${n === 1 ? "note" : "notes"}`;
-      out.push({ i: -1, p: this.catAt.subarray(c * 3, c * 3 + 3), pr: this.catTight[c] + 6 * this.grown[c], text: name, cls: "cat", rank: 2, o: 1 - 0.55 * inCat[c], key: "c" + c, title: `Show ${name} (${cnt})`, sub: dark ? cnt : undefined });
+      const pal = this.m!.paletteFor(c);
+      const col = dark ? `rgb(${pal.core.map((v) => Math.round(v * 255)).join(",")})` : undefined;
+      out.push({ i: -1, p: this.catAt.subarray(c * 3, c * 3 + 3), pr: this.catTight[c] + 8 * this.grown[c], text: name, cls: "cat", rank: 2, o: 1 - 0.55 * inCat[c], key: "c" + c, title: `Show ${name} (${cnt})`, sub: dark ? cnt : undefined, color: col });
     });
     const pt = sp.pointer; if (!pt) return out;
     const close: { i: number; d: number }[] = [];
@@ -233,22 +286,31 @@ export class KnowledgeMap {
   look() {
     const sp = this.space, m = this.m; if (!sp || !m) return;
     const n = this.g.notes.length, lit = m.light(), h = this.hover, near = new Set<number>(h >= 0 ? [h, ...this.near[h]] : []);
-    const accent = m.accentColor(), cols = this.secs.map(() => accent);
-    sp.setClouds(this.catOf, this.cats.map(() => accent));
-    const dens = this.catSecs.map((list) => lit ? 1 : Math.min(1, Math.max(0.3, Math.sqrt(160 / Math.max(1, list.reduce((t, s) => t + this.secs[s].notes.length, 0))))));
+    const accent = m.accentColor();
+    const catNeb = this.cats.map((_, c) => lit ? accent : m.paletteFor(c).nebula);
+    const catAcc = this.cats.map((_, c) => lit ? accent : m.paletteFor(c).accent);
+    const cols = this.secs.map((s) => {
+      if (lit) return accent;
+      const pal = m.paletteFor(s.cat);
+      const mix = s.tone ? ((s.tone % 4) / 4) * 0.45 : 0;
+      return m.mixRgb(pal.core, pal.accent, mix);
+    });
+    sp.setClouds(this.catOf, catNeb, catAcc);
+    const dens = this.catSecs.map((list) => lit ? 1 : Math.min(1, Math.max(0.38, Math.sqrt(180 / Math.max(1, list.reduce((t, s) => t + this.secs[s].notes.length, 0))))));
     for (let i = 0; i < n; i++) {
       sp.col.set(cols[this.secOf[i]], i * 3);
-      const x = this.g.notes[i], on = i === this.picked, mine = learned(x);
+      const x = this.g.notes[i], on = i === this.picked, mine = learned(x), deg = this.degree[i];
       sp.size[i] = this.sizeOf(i); sp.shape[i] = x.kind === "skill" ? 1 : 0;
       const fade = (x.state === "stale" ? 0.5 : 1) * (this.learnedOnly && !mine ? 0.08 : 1);
-      sp.alpha[i] = on ? 1 : fade * (h < 0 || near.has(i) ? 1 : 0.2) * (lit ? 0.95 : 0.85 * (h >= 0 && near.has(i) ? 1 : dens[this.catOf[i]]));
-      sp.fx[i * 2] = 0; sp.fx[i * 2 + 1] = on ? 1 : mine ? 0.55 * (x.state === "stale" ? 0.6 : 1) : 0;
+      sp.alpha[i] = on ? 1 : fade * (h < 0 || near.has(i) ? 1 : 0.18) * (lit ? 0.95 : 0.92 * (h >= 0 && near.has(i) ? 1 : dens[this.catOf[i]]));
+      sp.fx[i * 2] = !lit && (on || deg >= 5) ? (on ? 0.7 : Math.min(0.45, (deg - 3) * 0.08)) : 0;
+      sp.fx[i * 2 + 1] = on ? 1 : mine ? 0.65 * (x.state === "stale" ? 0.6 : 1) : 0;
     }
-    const ink = m.inkColor(), line = lit ? 0.13 : 0.09, p = this.picked, hc = h >= 0 ? cols[this.secOf[h]] : ink;
+    const ink = m.inkColor(), line = lit ? 0.13 : 0.12, p = this.picked, hc = h >= 0 ? cols[this.secOf[h]] : ink;
     this.g.links.forEach(([a, b], e) => {
       const mine = h >= 0 && (a === h || b === h);
-      const al = mine ? 0.75 : p >= 0 && (a === p || b === p) ? 0.4 : h >= 0 ? (this.strong[e] ? 0.02 : 0)
-        : !this.strong[e] ? 0 : !lit ? (this.catOf[a] === this.catOf[b] ? 0.2 * Math.max(0.45, dens[this.catOf[a]]) : 0.32) : this.secOf[a] === this.secOf[b] ? line : this.catOf[a] === this.catOf[b] ? line * 0.3 : 0;
+      const al = mine ? 0.85 : p >= 0 && (a === p || b === p) ? 0.5 : h >= 0 ? (this.strong[e] ? 0.03 : 0)
+        : !this.strong[e] ? 0 : !lit ? (this.catOf[a] === this.catOf[b] ? 0.28 * Math.max(0.55, dens[this.catOf[a]]) : 0.42) : this.secOf[a] === this.secOf[b] ? line : this.catOf[a] === this.catOf[b] ? line * 0.3 : 0;
       const al2 = !mine && this.learnedOnly && !learned(this.g.notes[a]) && !learned(this.g.notes[b]) ? al * 0.1 : al;
       for (let end = 0; end < 2; end++) {
         const c = mine ? hc : lit ? ink : cols[this.secOf[end ? b : a]], o = e * 8 + end * 4;
@@ -267,7 +329,11 @@ export class KnowledgeMap {
   pick(i: number, fly: boolean) { this.picked = i; this.look(); if (fly && i >= 0) this.space?.flyTo(i); }
   fit() { this.space?.fit(); }
   showLearned(on: boolean) { this.learnedOnly = on; this.look(); this.space?.need(); }
-  colour(_i: number) { return this.m ? `rgb(${this.m.accentColor().map((v) => Math.round(v * 255)).join(",")})` : "transparent"; }
+  colour(i: number) {
+    if (!this.m) return "transparent";
+    const rgb = this.m.light() ? this.m.accentColor() : this.m.paletteFor(this.catOf[i] ?? 0).core;
+    return `rgb(${rgb.map((v) => Math.round(v * 255)).join(",")})`;
+  }
   place(i: number) { const s = this.secs[this.secOf[i]]; return { category: this.cats[s.cat], section: s.name, kind: s.kind }; }
 
   stats(where = false) {
@@ -286,7 +352,7 @@ export class KnowledgeMap {
       ready: !!sp, frames: sp?.frames || 0, drawn: sp?.drawn || 0, waiting: !!sp?.waiting, asleep: L ? L.asleep : true, picked: this.picked,
     };
   }
-  dispose() { this.disposed = true; this.off.forEach((f) => f()); this.off = []; this.space?.dispose(); this.space = null; this.layout = null; }
+  dispose() { this.disposed = true; clearInterval(this.pulseTimer); this.pulseTimer = 0; this.off.forEach((f) => f()); this.off = []; this.space?.dispose(); this.space = null; this.layout = null; }
 }
 
 export function linkKey(inner: string) {

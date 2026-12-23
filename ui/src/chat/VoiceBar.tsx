@@ -1,6 +1,7 @@
 /* Dictation lives in the composer. Only the meter and cancel action sprout above it. */
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { cancelVoice, finishVoice, voiceLevel, type VoiceState } from "./voiceNote";
+import { NeuralOrb } from "./NeuralOrb";
 import { Sprout } from "./Sprout";
 
 export function VoiceDraft({ v }: { v: VoiceState }) {
@@ -48,20 +49,25 @@ function Meter() {
       const target = voiceLevel(samples);
       volume += (target - volume) * (1 - Math.exp(-dt / (target > volume ? 42 : 155)));
       const t = still.matches ? 1.4 : now / 1000;
-      ctx.clearRect(0, 0, 720, 114);
-      ctx.strokeStyle = getComputedStyle(canvas).color;
-      // The overlaid lines travel at different phases but meet at both ends.
+      ctx.clearRect(0, 0, 560, 96);
+      const grad = ctx.createLinearGradient(0, 0, 560, 0);
+      grad.addColorStop(0, "rgba(56, 189, 248, 0.15)");
+      grad.addColorStop(0.35, "rgba(56, 189, 248, 0.95)");
+      grad.addColorStop(0.5, "rgba(217, 70, 239, 0.95)");
+      grad.addColorStop(0.65, "rgba(56, 189, 248, 0.95)");
+      grad.addColorStop(1, "rgba(56, 189, 248, 0.15)");
+      ctx.strokeStyle = grad;
       const sin = Math.sin;
-      for (let j = 0; j < 10; j++) {
-        ctx.globalAlpha = j ? .11 + .21 * (1 - j / 10) : .99;
-        ctx.lineWidth = j ? 2.7 : 4.8;
+      for (let j = 0; j < 7; j++) {
+        ctx.globalAlpha = j ? .12 + .24 * (1 - j / 7) : .96;
+        ctx.lineWidth = j ? 2.0 : 3.2;
         ctx.beginPath();
-        for (let i = 0; i <= 240; i++) {
-          const x = i / 240, phase = x * Math.PI * 2;
-          const u = phase * 3.3 - t * 4.8 + j * .26, drift = phase * 1.4 + t * 3.2 + j * .18;
+        for (let i = 0; i <= 180; i++) {
+          const x = i / 180, phase = x * Math.PI * 2;
+          const u = phase * 3.3 - t * 4.8 + j * .28, drift = phase * 1.4 + t * 3.2 + j * .2;
           const wave = .66 * sin(u + .7 * sin(drift)) + .28 * sin(phase * 5.6 + t * 4 + j * .38) + .18 * sin(phase * 8 - t * 6 - j * .52);
-          const envelope = sin(x * Math.PI) ** 1.6 * (.86 + .14 * sin(drift));
-          ctx.lineTo(i * 3, 57 + wave * envelope * (still.matches ? 30 : 9 + 44 * volume));
+          const envelope = sin(x * Math.PI) ** 1.5 * (.86 + .14 * sin(drift));
+          ctx.lineTo(i * (560 / 180), 48 + wave * envelope * (still.matches ? 22 : 7 + 34 * volume));
         }
         ctx.stroke();
       }
@@ -77,7 +83,12 @@ function Meter() {
       window.removeEventListener("themechange", restart);
     };
   }, []);
-  return <canvas ref={ref} width="720" height="114" aria-hidden="true" />;
+  return (
+    <div class="vn-orb-wrap">
+      <NeuralOrb size={52} mode="voice" />
+      <canvas ref={ref} class="vn-ribbon" width="560" height="96" aria-hidden="true" />
+    </div>
+  );
 }
 
 export function VoiceBar({ v }: { v: VoiceState }) {

@@ -3,6 +3,8 @@ import "./base.css";
 import { render, type ComponentType } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Asks } from "./remote/Pair";
+import { StarkHud } from "./stark/StarkHud";
+import { SchematicModal } from "./stark/SchematicModal";
 import { bootApp } from "./app/events";
 import { store, useStore, type State } from "./store";
 import { host, setHost } from "./host";
@@ -123,6 +125,8 @@ w.fridae = {
 
 setUpFrame();
 mountOverlay("pal-host", <LazyPalette />);
+mountOverlay("stark-hud-host", <StarkHud />);
+mountOverlay("stark-schem-host", <SchematicModal />);
 installKeys();
 mountOverlay("asks-host", <Asks />);
 installCopyClean();

@@ -4,10 +4,43 @@
 .o-graph { position: relative; min-width: 0; min-height: 0; }
 .g3, .g3-labels, .kn { position: absolute; inset: 0; }
 .g3 { overflow: hidden; background: transparent; }
-.g3.g3-space { background: radial-gradient(ellipse 120% 90% at 50% 45%, transparent 0%, rgba(0, 0, 0, 0.32) 58%, rgba(0, 0, 0, 0.62) 100%); }
+.g3.g3-space {
+  background:
+    radial-gradient(ellipse 68% 58% at 24% 72%, rgba(44, 118, 255, 0.11) 0%, transparent 65%),
+    radial-gradient(ellipse 62% 52% at 78% 26%, rgba(164, 62, 245, 0.11) 0%, transparent 66%),
+    radial-gradient(ellipse 50% 44% at 52% 54%, rgba(26, 180, 210, 0.06) 0%, transparent 68%),
+    radial-gradient(ellipse 120% 95% at 50% 45%, #070b14 0%, #04060c 58%, #020307 100%);
+}
 html[data-transparent="1"] .g3.g3-space { background: transparent; }
 .g3-l small { display: block; font-size: 11px; line-height: 14px; font-weight: 400; opacity: 0.62; text-align: center; letter-spacing: 0; }
-.g3.g3-space .g3-l.l-cat { text-shadow: 0 1px 10px #000, 0 0 2px #000; }
+.g3.g3-space .g3-l.l-cat {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  font-size: 15.5px; line-height: 20px; font-weight: 600; letter-spacing: 0.025em;
+  color: color-mix(in srgb, var(--g3-cat, #e6f4ff) 28%, #ffffff);
+  text-shadow: 0 0 18px color-mix(in srgb, var(--g3-cat, #66d9ff) 55%, transparent), 0 1px 10px #000, 0 0 3px #000;
+  transition: opacity 180ms ease, filter 180ms ease;
+}
+.g3.g3-space .g3-l.l-cat:hover {
+  text-decoration: none;
+  filter: brightness(1.18);
+  text-shadow: 0 0 22px color-mix(in srgb, var(--g3-cat, #66d9ff) 85%, transparent), 0 1px 10px #000;
+}
+.g3.g3-space .g3-l.l-cat small {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 1px 8px; border-radius: 999px;
+  font-size: 10.5px; line-height: 15px; font-weight: 500; letter-spacing: 0.03em; font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+  color: color-mix(in srgb, var(--g3-cat, #9be4ff) 78%, #ffffff);
+  background: color-mix(in srgb, var(--g3-cat, #38bdf8) 12%, rgba(6, 10, 20, 0.72));
+  border: 1px solid color-mix(in srgb, var(--g3-cat, #38bdf8) 34%, rgba(255, 255, 255, 0.1));
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  text-shadow: none;
+}
+.g3.g3-space .g3-l.l-cat small::before {
+  content: ""; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--g3-cat, #7dd3fc);
+  box-shadow: 0 0 6px var(--g3-cat, #7dd3fc);
+}
 .g3-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .g3-canvas:active { cursor: grabbing; }
 .g3-canvas.over { cursor: pointer; }
@@ -80,4 +113,12 @@ html[data-transparent="1"] .g3.g3-space { background: transparent; }
 .ov-about-head h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
 .ov-about-head .sub { margin: 4px 0 0; }
 .ov-about-col { min-width: 0; }
-@media (prefers-reduced-motion: reduce) { .g3-l, .kn-chip { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .g3-l, .kn-chip, .bn-boot, .bn-dot { transition: none; animation: none; } }
+
+/* Frameless ambient EEG wave in bottom-right corner (no card, border, or text clutter) */
+.bn-eeg-minimal {
+  position: absolute; z-index: 1; right: 20px; bottom: 18px;
+  width: 160px; height: 36px; pointer-events: none; opacity: 0.78;
+}
+html[data-appearance="light"] .bn-eeg-minimal { display: none; }
+@container overview (max-width: 640px) { .bn-eeg-minimal { display: none; } }

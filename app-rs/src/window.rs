@@ -255,7 +255,7 @@ fn allow_page_microphone(view: &wry::WebView, page: &str) {
             return false; // not the microphone or camera: WebKit's own answer
         };
         let from_page = WebViewExt::uri(wv).is_some_and(|u| page_origin(&u) == ours);
-        if from_page && media.is_for_audio_device() && !media.is_for_video_device() {
+        if from_page && (media.is_for_audio_device() || media.is_for_video_device()) {
             request.allow();
         } else {
             request.deny();

@@ -74,6 +74,17 @@ export function voiceLevel(buffer: Float32Array<ArrayBuffer>) {
   return Math.min(1, Math.sqrt(sum / buffer.length) * 14);
 }
 
+export function voiceSpectrum(bins: Uint8Array<ArrayBuffer>): { bass: number; mid: number; high: number } {
+  if (!current?.analyser) return { bass: 0, mid: 0, high: 0 };
+  current.analyser.getByteFrequencyData(bins);
+  const avg = (a: number, b: number) => {
+    let s = 0, n = Math.max(1, b - a);
+    for (let i = a; i < b && i < bins.length; i++) s += bins[i];
+    return Math.min(1, s / (n * 210));
+  };
+  return { bass: avg(1, 10), mid: avg(10, 36), high: avg(36, 90) };
+}
+
 function sameDraft(s: Session) {
   return s.chat === composerId() && s.project === H.curProj && s.view === H.view && s.box === C.box && s.box.value === s.original;
 }

@@ -1,11 +1,12 @@
-/* 3D WebGL space renderer: glowing points, dynamic links, starfield, nebulas, camera easing, and HTML labels. */
+/* 3D WebGL space renderer: spectral stars, diffraction spikes, animated constellation pulses, volumetric nebulae, orbital astrolabe rings, galactic dust, camera easing, and HTML labels. */
 import {
-  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage,
-  Euler, LineSegments, Matrix4, NormalBlending, PerspectiveCamera, Points,
-  Scene, ShaderMaterial, Sprite, SpriteMaterial, Texture, Vector3, WebGLRenderer,
+  AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage,
+  Euler, LineSegments, Matrix4, Mesh, MeshBasicMaterial, NormalBlending, PerspectiveCamera,
+  PlaneGeometry, Points, Scene, ShaderMaterial, Sprite, SpriteMaterial, Texture, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "../../vendor/three/addons/OrbitControls.js";
-import { cloudTexture, glowTexture, light, prng, type RGB } from "./look";
+import { buildBrainShell } from "./brain";
+import { cloudTexture, glowTexture, light, nebulaSwirlTexture, prng, ringTexture, type RGB } from "./look";
 
 export type Hooks = {
   seen(): boolean; still(): boolean; density(): number; step(now: number): number;
@@ -15,29 +16,80 @@ export type Hooks = {
 export type Label = { i: number; text: string; cls: string; rank: number; p?: ArrayLike<number>; pr?: number; o?: number; key?: string; title?: string; color?: string; sub?: string };
 
 const pointVert = (node: boolean) => `attribute float size,alpha,seed${node ? ",shape" : ""};attribute vec3 color;attribute vec2 fx;
-uniform float uTime,uScale,uStill,uPr,uTw;varying vec3 vColor;varying float vAlpha,vRing${node ? ",vShape,vPx" : ""};
-void main(){vec4 mv=modelViewMatrix*vec4(position,1.);float p=fx.x*(uStill>.5?.6:.5+.5*sin(uTime*2.4));
-float tw=uTw*(1.-uStill)*${node ? ".32" : ".3"}*sin(uTime*(${node ? ".9" : ".8"}+fract(seed*7.31)*2.2)+seed*6.2832);
-gl_PointSize=clamp(size*(1.+.55*p+tw)*uScale/max(-mv.z,.001),${node ? "3.5" : "1.5"}*uPr,160.*uPr);
-vColor=color;vAlpha=alpha*(1.+.6*p)*(1.+${node ? ".8*" : ""}tw);vRing=fx.y;${node ? "vShape=shape;vPx=gl_PointSize/uPr;" : ""}gl_Position=projectionMatrix*mv;}`;
+uniform float uTime,uScale,uStill,uPr,uTw,uBootY,uBootBand,uWaveR,uWaveAmp;uniform vec3 uWaveOrigin;
+varying vec3 vColor;varying float vAlpha,vRing,vSeed,vFlare${node ? ",vShape,vPx" : ""};
+void main(){vec4 mv=modelViewMatrix*vec4(position,1.);float p=fx.x*(uStill>.5?.6:.5+.5*sin(uTime*2.2+seed*6.2832));
+float tw=uTw*(1.-uStill)*${node ? ".26" : ".32"}*sin(uTime*(${node ? "1.05" : ".85"}+fract(seed*7.31)*2.4)+seed*6.2832);
+float bootVis=uBootBand>.001?smoothstep(uBootY+uBootBand,uBootY-uBootBand*0.35,position.y):1.;
+float bootCrest=uBootBand>.001?exp(-pow((position.y-uBootY)/max(uBootBand*0.55,1.),2.)):0.;
+float wd=length(position-uWaveOrigin);
+float wave=uWaveAmp>0.001?uWaveAmp*exp(-pow((wd-uWaveR)/max(uBootBand*0.9,28.),2.)):0.;
+float flare=clamp(bootCrest*1.15+wave*1.1,0.,1.5);
+gl_PointSize=clamp(size*(1.+.48*p+tw+flare*.42)*uScale/max(-mv.z,.001),${node ? "4.0" : "1.6"}*uPr,${node ? "190." : "130."}*uPr);
+vColor=color;vAlpha=alpha*bootVis*(1.+.52*p+flare*.85)*(1.+${node ? ".65*" : ".9*"}tw);vRing=fx.y;vSeed=seed;vFlare=flare;${node ? "vShape=shape;vPx=gl_PointSize/uPr;" : ""}gl_Position=projectionMatrix*mv;}`;
 
-const SFRAG = `uniform sampler2D uMap;uniform float uLight;varying vec3 vColor;varying float vAlpha,vRing;
-void main(){float r=length(gl_PointCoord-.5)*2.;if(r>1.)discard;
-float glow=texture2D(uMap,gl_PointCoord).a,core=smoothstep(.36,.24,r),ring=vRing*smoothstep(.09,0.,abs(r-.7));
-vec3 col=mix(vColor,vec3(1.),core*.22*(1.-uLight));float a=uLight>.5?max(core,glow*.35):max(core*.9,glow*.6);
-gl_FragColor=vec4(mix(col,uLight>.5?vColor*.55:vec3(1.),ring*.7),min(1.,(a+ring)*vAlpha));}`;
+const SFRAG = `uniform sampler2D uMap;uniform float uLight;varying vec3 vColor;varying float vAlpha,vRing,vSeed,vFlare;
+void main(){vec2 q=gl_PointCoord-.5;float r=length(q)*2.;if(r>1.)discard;
+float glow=texture2D(uMap,gl_PointCoord).a,core=smoothstep(.34,.18,r),ring=vRing*smoothstep(.09,0.,abs(r-.7));
+if(uLight<.5){
+  float c2=exp(-r*r*22.),halo=exp(-r*4.2)*.42;
+  float glint=step(.82,vSeed)*.55*(exp(-abs(q.x)*62.)*exp(-abs(q.y)*6.5)+exp(-abs(q.y)*62.)*exp(-abs(q.x)*6.5));
+  vec3 base=mix(vColor,vec3(0.45,0.95,1.),clamp(vFlare*0.65,0.,1.));
+  vec3 col=mix(base,vec3(1.),clamp(c2*.78+glint*.6+vFlare*.4,0.,1.));
+  float a=min(1.,(c2+halo+glint)*(1.-smoothstep(.76,1.,r)))*vAlpha;
+  gl_FragColor=vec4(col,a);return;
+}
+vec3 col=mix(vColor,vec3(1.),core*.22*(1.-uLight));float a=max(core,glow*.35);
+gl_FragColor=vec4(mix(col,vColor*.55,ring*.7),min(1.,(a+ring)*vAlpha));}`;
 
-const FRAG = `uniform sampler2D uMap;uniform float uLight;varying vec3 vColor;varying float vAlpha,vRing,vShape,vPx;
+const FRAG = `uniform sampler2D uMap;uniform float uLight,uTime,uStill;varying vec3 vColor;varying float vAlpha,vRing,vSeed,vFlare,vShape,vPx;
 void main(){vec2 q=gl_PointCoord-.5;float r=vShape>.5?(abs(q.x)+abs(q.y))*1.7:length(q)*2.;if(r>1.)discard;
 float soft=texture2D(uMap,vec2(.5+.5*r,.5)).a,small=clamp((12.-vPx)/8.,0.,1.),core=smoothstep(.5+.45*small,.36+.4*small,r),ring=vRing*smoothstep(.09,0.,abs(r-.72));
-if(uLight<.5){r=length(q)*2.;float c2=exp(-r*r*16.),halo=exp(-r*4.)*.4;
-float sp=(vShape>.5?.6:.25)*(exp(-abs(q.x)*70.)*exp(-abs(q.y)*5.5)+exp(-abs(q.y)*70.)*exp(-abs(q.x)*5.5));
-vec3 star=mix(mix(vColor,vec3(1.),.45),vec3(1.),clamp(c2*.7+sp*.5,0.,1.));
-gl_FragColor=vec4(mix(star,vec3(1.),ring*.7),min(1.,(c2+halo+sp)*(1.-smoothstep(.7,1.,r))+ring)*vAlpha);return;}
+if(uLight<.5){
+  r=length(q)*2.;
+  float c2=exp(-r*r*24.);
+  float innerHalo=exp(-r*r*5.2)*.58;
+  float outerCorona=exp(-r*3.1)*.26;
+  float big=smoothstep(14.,44.,vPx);
+  float sp4=(vShape>.5?.92:.36+.46*big+vFlare*.35)*(exp(-abs(q.x)*74.)*exp(-abs(q.y)*5.2)+exp(-abs(q.y)*74.)*exp(-abs(q.x)*5.2));
+  vec2 qr=vec2(q.x+q.y,q.y-q.x)*.70710678;
+  float sp8=(vShape>.5?.58:.18*big)*(exp(-abs(qr.x)*82.)*exp(-abs(qr.y)*7.0)+exp(-abs(qr.y)*82.)*exp(-abs(qr.x)*7.0));
+  float diamond=vShape>.5?smoothstep(.24,.09,(abs(q.x)+abs(q.y))*1.7)*.55:0.;
+  float ang=atan(q.y,q.x);
+  float shimmer=uStill>.5?1.:(.76+.24*sin(ang*4.-uTime*2.6+vSeed*6.2832));
+  float orbRing=vRing*(smoothstep(.085,0.,abs(r-.72))*shimmer+smoothstep(.055,0.,abs(r-.88))*.35);
+  vec3 hot=mix(vColor,vec3(1.,0.99,0.97),.32);
+  vec3 coronaCol=mix(vColor*vec3(0.85,0.92,1.15),hot,clamp(innerHalo,0.,1.));
+  vec3 star=mix(coronaCol,vec3(1.),clamp(c2*.9+sp4*.65+sp8*.45+diamond+vFlare*.55,0.,1.));
+  float energy=(c2*1.1+innerHalo+outerCorona+sp4+sp8+diamond)*(1.-smoothstep(.76,1.,r));
+  gl_FragColor=vec4(mix(star,vec3(1.),orbRing*.78),min(1.,(energy+orbRing)*vAlpha));return;
+}
 gl_FragColor=vec4(mix(vColor,vColor*.55,ring*.7),min(1.,(max(core,soft*.12)+ring)*vAlpha));}`;
 
-const LVERT = `attribute vec4 color;varying vec4 vColor;void main(){vColor=color;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
-const LFRAG = `varying vec4 vColor;void main(){gl_FragColor=vColor;}`;
+const LVERT = `attribute vec4 color;attribute float prog,seed;
+uniform float uBootY,uBootBand,uWaveR,uWaveAmp;uniform vec3 uWaveOrigin;
+varying vec4 vColor;varying float vProg,vSeed,vVis,vFlare;
+void main(){
+  vColor=color;vProg=prog;vSeed=seed;
+  vVis=uBootBand>.001?smoothstep(uBootY+uBootBand,uBootY-uBootBand*0.35,position.y):1.;
+  float bootCrest=uBootBand>.001?exp(-pow((position.y-uBootY)/max(uBootBand*0.55,1.),2.)):0.;
+  float wd=length(position-uWaveOrigin);
+  float wave=uWaveAmp>0.001?uWaveAmp*exp(-pow((wd-uWaveR)/max(uBootBand*0.9,28.),2.)):0.;
+  vFlare=clamp(bootCrest*1.1+wave*1.1,0.,1.5);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+}`;
+const LFRAG = `uniform float uTime,uLight,uStill;varying vec4 vColor;varying float vProg,vSeed,vVis,vFlare;
+void main(){
+  if(vVis<=0.005)discard;
+  if(uLight>.5||uStill>.5){gl_FragColor=vec4(vColor.rgb,vColor.a*vVis);return;}
+  float speed=0.22+fract(vSeed*3.17)*0.24;
+  float t=fract(vProg-uTime*speed+vSeed);
+  float pulse=exp(-pow((t-0.5)*11.5,2.))*smoothstep(0.05,0.35,vColor.a);
+  vec3 col=mix(vColor.rgb,vec3(0.65,0.97,1.),clamp(pulse*0.65+vFlare*0.75,0.,1.));
+  col=mix(col,vec3(1.),clamp(pulse*0.4+vFlare*0.35,0.,1.));
+  float a=min(1.,(vColor.a*(0.88+0.12*sin(vProg*3.14159))+pulse*0.42+vFlare*0.45)*vVis);
+  gl_FragColor=vec4(col,a);
+}`;
 
 const mkMat = (vertexShader: string, fragmentShader: string, uniforms?: Record<string, { value: any }>) =>
   new ShaderMaterial({ vertexShader, fragmentShader, transparent: true, depthWrite: false, depthTest: false, ...(uniforms ? { uniforms } : {}) });
@@ -61,6 +113,17 @@ function kth(a: Float64Array, n: number, k: number) {
 }
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
+type CloudCluster = {
+  g: number;
+  core: Sprite;
+  swirl: Sprite;
+  ring: Mesh;
+  ringMat: MeshBasicMaterial;
+  ringOp: number;
+  ringSpin: number;
+  wisps: { s: Sprite; i: number; at: [number, number, number]; k: number; op: number; r: number; spin: number; accent: boolean }[];
+};
+
 export class Space {
   static FEW = 700;
   host: HTMLElement; canvas: HTMLCanvasElement; hooks: Hooks;
@@ -68,12 +131,20 @@ export class Space {
   n = 0; pos = new Float32Array(0); col = new Float32Array(0); size = new Float32Array(0); alpha = new Float32Array(0); fx = new Float32Array(0); shape = new Float32Array(0); seed = new Float32Array(0);
   pairs = new Uint32Array(0); lcol = new Float32Array(0); private lpos = new Float32Array(0);
   private vis = new Uint32Array(0); private nvis = 0; private dcol = new Float32Array(0);
-  private pgeo = new BufferGeometry(); private lgeo = new BufferGeometry(); private sgeo = new BufferGeometry();
-  private glow = glowTexture(); private pmat: ShaderMaterial; private lmat: ShaderMaterial; private smat: ShaderMaterial;
-  private points: Points; private lines: LineSegments; private stars: Points;
-  private clouds: { g: number; core: Sprite; wisps: { s: Sprite; i: number; at: [number, number, number]; k: number; op: number; r: number }[] }[] = [];
+  private lprog = new Float32Array(0); private lseed = new Float32Array(0);
+  private pgeo = new BufferGeometry(); private lgeo = new BufferGeometry(); private sgeo = new BufferGeometry(); private dgeo = new BufferGeometry();
+  private glow = glowTexture(); private ringTex = ringTexture(); private ringGeo = new PlaneGeometry(1, 1);
+  private pmat: ShaderMaterial; private lmat: ShaderMaterial; private smat: ShaderMaterial; private dmat: ShaderMaterial;
+  private points: Points; private lines: LineSegments; private stars: Points; private dust: Points;
+  private bgeo: BufferGeometry | null = null; private blgeo: BufferGeometry | null = null;
+  private bpts: Points | null = null; private blines: LineSegments | null = null;
+  private brainScale = 0; private brainCenter = new Vector3();
+  private bootStart = -1; private bootDur = 1350;
+  private waveStart = -1; private waveDur = 1150; private waveAmp = 0; private waveOrigin = new Vector3();
+  private backdrop: Sprite[] = [];
+  private clouds: CloudCluster[] = [];
   private cloudMine: Int32Array[] = []; private cloudSized = 0; private cloudD = new Float64Array(0); private wasMoving = false;
-  private cloudOf = new Int32Array(0); private cloudSig = ""; private cloudTex: Texture[] = [];
+  private cloudOf = new Int32Array(0); private cloudSig = ""; private cloudTex: Texture[] = []; private swirlTex: Texture[] = [];
   private starCol = new Float32Array(0); private starA = new Float32Array(0); private gone = false;
   private overlay: HTMLDivElement; private labels: Label[] = []; private tags = new Map<string, HTMLDivElement>();
   pointer: { x: number; y: number } | null = null; private lraf = 0; private hraf = 0;
@@ -93,13 +164,23 @@ export class Space {
     this.renderer.setClearColor(0x000000, 0);
     this.camera = new PerspectiveCamera(50, 1, 1, 40000);
     this.camera.position.set(0, 0, 600);
-    const u = (still: number) => ({ uMap: { value: this.glow }, uTime: { value: 0 }, uScale: { value: 300 }, uStill: { value: still }, uPr: { value: 1 }, uLight: { value: light() ? 1 : 0 }, uTw: { value: 0 } });
-    this.pmat = mkMat(pointVert(true), FRAG, u(0)); this.lmat = mkMat(LVERT, LFRAG); this.smat = mkMat(pointVert(false), SFRAG, u(1));
-    this.points = new Points(this.pgeo, this.pmat); this.lines = new LineSegments(this.lgeo, this.lmat); this.stars = new Points(this.sgeo, this.smat);
-    for (const o of [this.points, this.lines, this.stars]) o.frustumCulled = false;
-    this.stars.renderOrder = -1; this.lines.renderOrder = 0; this.points.renderOrder = 1;
-    this.scene.add(this.stars, this.lines, this.points);
-    this.makeStars(); this.theme();
+    const u = (still: number) => ({
+      uMap: { value: this.glow }, uTime: { value: 0 }, uScale: { value: 300 }, uStill: { value: still }, uPr: { value: 1 }, uLight: { value: light() ? 1 : 0 }, uTw: { value: 0 },
+      uBootY: { value: 1e6 }, uBootBand: { value: 0 }, uWaveOrigin: { value: new Vector3() }, uWaveR: { value: 0 }, uWaveAmp: { value: 0 },
+    });
+    this.pmat = mkMat(pointVert(true), FRAG, u(0));
+    this.lmat = mkMat(LVERT, LFRAG, {
+      uTime: { value: 0 }, uLight: { value: light() ? 1 : 0 }, uStill: { value: 0 },
+      uBootY: { value: 1e6 }, uBootBand: { value: 0 }, uWaveOrigin: { value: new Vector3() }, uWaveR: { value: 0 }, uWaveAmp: { value: 0 },
+    });
+    this.smat = mkMat(pointVert(false), SFRAG, u(0));
+    this.dmat = mkMat(pointVert(false), SFRAG, u(0));
+    this.points = new Points(this.pgeo, this.pmat); this.lines = new LineSegments(this.lgeo, this.lmat);
+    this.stars = new Points(this.sgeo, this.smat); this.dust = new Points(this.dgeo, this.dmat);
+    for (const o of [this.points, this.lines, this.stars, this.dust]) o.frustumCulled = false;
+    this.stars.renderOrder = -1.5; this.dust.renderOrder = -0.3; this.lines.renderOrder = 0; this.points.renderOrder = 1;
+    this.scene.add(this.stars, this.dust, this.lines, this.points);
+    this.makeStars(); this.makeDust(); this.makeBackdrop(); this.theme();
     const c: any = this.controls = new OrbitControls(this.camera, this.canvas);
     Object.assign(c, { enableDamping: !hooks.still(), enableZoom: false, dampingFactor: 0.12, rotateSpeed: 0.7, zoomSpeed: 0.9, minDistance: 4, maxDistance: 30000 });
     c.addEventListener("change", () => this.need());
@@ -108,27 +189,84 @@ export class Space {
   }
 
   private makeStars() {
-    const n = 5200, few = Space.FEW, p = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n), fx = new Float32Array(n * 2), ph = new Float32Array(n);
+    const n = 7400, few = Space.FEW, p = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n), fx = new Float32Array(n * 2), ph = new Float32Array(n);
     this.starCol = new Float32Array(n * 3); this.starA = new Float32Array(n);
-    const { rnd, gauss } = prng(7), tilt = new Matrix4().makeRotationFromEuler(new Euler(0.42, 0, 0.6)), v = new Vector3();
+    const { rnd, gauss } = prng(7), tilt = new Matrix4().makeRotationFromEuler(new Euler(0.46, 0.12, 0.54)), v = new Vector3();
     for (let i = 0; i < n; i++) {
-      const band = i >= few && rnd() < 0.4, r = 9000 + rnd() * 9000;
-      if (band) { const a = rnd() * 6.2832, lat = gauss() * 0.12; v.set(Math.cos(a) * Math.cos(lat), Math.sin(lat), Math.sin(a) * Math.cos(lat)).applyMatrix4(tilt); }
+      const band = i >= few && rnd() < 0.48, r = 8500 + rnd() * 10500;
+      if (band) { const a = rnd() * 6.2832, lat = gauss() * 0.11; v.set(Math.cos(a) * Math.cos(lat), Math.sin(lat), Math.sin(a) * Math.cos(lat)).applyMatrix4(tilt); }
       else { const u = rnd() * 2 - 1, a = rnd() * 6.2832, s = Math.sqrt(1 - u * u); v.set(Math.cos(a) * s, u, Math.sin(a) * s); }
       p[i * 3] = v.x * r; p[i * 3 + 1] = v.y * r; p[i * 3 + 2] = v.z * r;
-      const bright = Math.pow(rnd(), band ? 7 : 4), w = rnd();
-      size[i] = i < few ? 20 + rnd() * 50 : (band ? 12 : 14) + bright * 70;
-      this.starA[i] = i < few ? 0.15 + rnd() * 0.35 : (band ? 0.08 : 0.12) + Math.min(0.75, bright * 1.2 + rnd() * 0.25);
-      this.starCol.set(w < 0.06 ? [1, 0.78, 0.6] : w < 0.2 ? [1, 0.92, 0.8] : w < 0.28 ? [0.82, 0.88, 1] : [1, 0.98, 0.95], i * 3);
+      const bright = Math.pow(rnd(), band ? 6.5 : 3.8), w = rnd();
+      size[i] = i < few ? 22 + rnd() * 54 : (band ? 13 : 16) + bright * 95;
+      this.starA[i] = i < few ? 0.18 + rnd() * 0.38 : (band ? 0.11 : 0.14) + Math.min(0.86, bright * 1.35 + rnd() * 0.28);
+      this.starCol.set(
+        w < 0.08 ? [1.0, 0.72, 0.54]
+          : w < 0.22 ? [1.0, 0.90, 0.74]
+          : w < 0.38 ? [0.68, 0.86, 1.0]
+          : w < 0.46 ? [0.82, 0.72, 1.0]
+          : [0.97, 0.98, 1.0],
+        i * 3,
+      );
       ph[i] = rnd();
     }
     setAttrs(this.sgeo, [["position", p, 3], ["color", col, 3], ["size", size, 1], ["alpha", alpha, 1], ["fx", fx, 2], ["seed", ph, 1]]);
   }
-  private setU(k: string, v: number) { this.pmat.uniforms[k].value = this.smat.uniforms[k].value = v; }
+
+  /* Midground ambient cosmic stardust motes floating in 3D volume for parallax depth. */
+  private makeDust() {
+    const n = 360, p = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), alpha = new Float32Array(n), fx = new Float32Array(n * 2), ph = new Float32Array(n);
+    const { rnd, gauss } = prng(4099);
+    for (let i = 0; i < n; i++) {
+      p[i * 3] = gauss() * 920; p[i * 3 + 1] = gauss() * 620; p[i * 3 + 2] = gauss() * 920;
+      const w = rnd();
+      col.set(w < 0.35 ? [0.46, 0.82, 1.0] : w < 0.65 ? [0.76, 0.60, 1.0] : w < 0.85 ? [1.0, 0.76, 0.56] : [0.52, 0.98, 0.84], i * 3);
+      size[i] = 3.5 + rnd() * 7.5;
+      alpha[i] = 0.16 + rnd() * 0.34;
+      fx[i * 2] = 0.35;
+      ph[i] = rnd();
+    }
+    setAttrs(this.dgeo, [["position", p, 3], ["color", col, 3], ["size", size, 1], ["alpha", alpha, 1], ["fx", fx, 2], ["seed", ph, 1]]);
+  }
+
+  /* Subtle distant Milky Way galactic dust band framing the foreground clusters. */
+  private makeBackdrop() {
+    if (!this.cloudTex.length) this.cloudTex = [1, 2, 3, 4].map(cloudTexture);
+    const { rnd, gauss } = prng(9103), tilt = new Matrix4().makeRotationFromEuler(new Euler(0.46, 0.12, 0.54)), v = new Vector3();
+    const hues: RGB[] = [[0.14, 0.34, 0.88], [0.48, 0.22, 0.84], [0.10, 0.52, 0.78], [0.74, 0.28, 0.64], [0.22, 0.42, 0.92]];
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * 6.2832 + rnd() * 0.25, lat = gauss() * 0.14, dist = 12500 + rnd() * 3500;
+      v.set(Math.cos(a) * Math.cos(lat), Math.sin(lat), Math.sin(a) * Math.cos(lat)).applyMatrix4(tilt).multiplyScalar(dist);
+      const h = hues[i % hues.length];
+      const mat = new SpriteMaterial({
+        map: this.cloudTex[i % this.cloudTex.length],
+        color: new Color(h[0], h[1], h[2]),
+        transparent: true,
+        opacity: 0.055 + rnd() * 0.04,
+        blending: AdditiveBlending,
+        depthWrite: false,
+        depthTest: false,
+      });
+      mat.rotation = rnd() * 6.2832;
+      const sp = new Sprite(mat);
+      sp.position.copy(v);
+      const sc = 4800 + rnd() * 4200;
+      sp.scale.set(sc * 1.45, sc * 0.85, 1);
+      sp.renderOrder = -2;
+      sp.frustumCulled = false;
+      this.scene.add(sp);
+      this.backdrop.push(sp);
+    }
+  }
+
+  private setU(k: string, v: number) {
+    this.pmat.uniforms[k].value = this.smat.uniforms[k].value = this.dmat.uniforms[k].value = v;
+    if (k in this.lmat.uniforms) this.lmat.uniforms[k].value = v;
+  }
 
   theme() {
     const lit = light(), blend = lit ? NormalBlending : AdditiveBlending;
-    for (const m of [this.smat, this.lmat, this.pmat]) { m.blending = blend; m.needsUpdate = true; }
+    for (const m of [this.smat, this.dmat, this.lmat, this.pmat]) { m.blending = blend; m.needsUpdate = true; }
     this.setU("uLight", lit ? 1 : 0); this.setU("uTw", lit ? 0 : 1);
     const sc = this.sgeo.getAttribute("color") as BufferAttribute, sa = this.sgeo.getAttribute("alpha") as BufferAttribute;
     for (let i = 0; i < sc.count; i++) {
@@ -137,9 +275,93 @@ export class Space {
     }
     sc.needsUpdate = sa.needsUpdate = true;
     this.stars.visible = true;
+    this.dust.visible = !lit;
+    if (this.bpts) this.bpts.visible = !lit;
+    if (this.blines) this.blines.visible = !lit;
+    for (const b of this.backdrop) b.visible = !lit;
     this.host.classList.toggle("g3-space", !lit);
-    for (const c of this.clouds) { c.core.visible = !lit; for (const w of c.wisps) w.s.visible = !lit; }
+    for (const c of this.clouds) {
+      c.core.visible = !lit; c.swirl.visible = !lit; c.ring.visible = !lit && !this.brainScale;
+      for (const w of c.wisps) w.s.visible = !lit;
+    }
     this.need();
+  }
+
+  /* Enable the 3D holographic neural brain shell around the Knowledge graph. */
+  setBrainMode(scale: number, center?: [number, number, number]) {
+    this.clearBrain();
+    this.brainScale = scale;
+    if (center) this.brainCenter.set(center[0], center[1], center[2]);
+    else this.brainCenter.set(0, 0, 0);
+    if (scale <= 0) return;
+    const data = buildBrainShell(scale);
+    this.bgeo = new BufferGeometry();
+    setAttrs(this.bgeo, [
+      ["position", data.positions, 3],
+      ["color", data.colors, 3],
+      ["size", data.sizes, 1],
+      ["alpha", data.alphas, 1],
+      ["fx", data.fx, 2],
+      ["seed", data.seeds, 1],
+    ]);
+    this.bpts = new Points(this.bgeo, this.dmat);
+    this.bpts.position.copy(this.brainCenter);
+    this.bpts.renderOrder = -0.25;
+    this.bpts.frustumCulled = false;
+    this.bpts.visible = !light();
+    this.scene.add(this.bpts);
+
+    this.blgeo = new BufferGeometry();
+    setAttrs(this.blgeo, [
+      ["position", data.linePos, 3],
+      ["color", data.lineCol, 4],
+      ["prog", data.lineProg, 1],
+      ["seed", data.lineSeed, 1],
+    ]);
+    this.blines = new LineSegments(this.blgeo, this.lmat);
+    this.blines.position.copy(this.brainCenter);
+    this.blines.renderOrder = -0.28;
+    this.blines.frustumCulled = false;
+    this.blines.visible = !light();
+    this.scene.add(this.blines);
+
+    // Hide planetary astrolabe rings in brain mode so the 3D brain silhouette is pure and unmistakable
+    for (const c of this.clouds) c.ring.visible = false;
+    // Set an iconic 3/4 profile camera angle showing both hemispheres + frontal/occipital/brainstem silhouette
+    const dist = this.distFor(scale * 1.44);
+    this.camera.position.set(this.brainCenter.x + dist * 0.18, this.brainCenter.y + dist * 0.14, this.brainCenter.z + dist * 0.97);
+    this.controls.target.copy(this.brainCenter).add(new Vector3(0, -scale * 0.08, 0));
+    this.controls.update();
+    this.triggerBoot();
+    this.need();
+  }
+
+  /* Replay the upward brainstem-to-cortex holographic boot sweep. */
+  triggerBoot() {
+    if (this.brainScale <= 0 || this.hooks.still()) {
+      this.bootStart = -1;
+      for (const m of [this.pmat, this.dmat, this.lmat]) { m.uniforms.uBootY.value = 1e6; m.uniforms.uBootBand.value = 0; }
+      return;
+    }
+    this.bootStart = performance.now();
+    this.need();
+  }
+
+  /* Fire a 3D spherical electrical cascade wave radiating from a brain lobe or neuron. */
+  fireCascade(origin: ArrayLike<number>, intensity = 1) {
+    if (this.hooks.still() || light()) return;
+    this.waveOrigin.set(origin[0] || 0, origin[1] || 0, origin[2] || 0);
+    this.waveStart = performance.now();
+    this.waveAmp = Math.max(0.25, Math.min(1.5, intensity));
+    for (const m of [this.pmat, this.dmat, this.lmat]) m.uniforms.uWaveOrigin.value.copy(this.waveOrigin);
+    this.need();
+  }
+
+  private clearBrain() {
+    if (this.bpts) { this.scene.remove(this.bpts); this.bpts = null; }
+    if (this.blines) { this.scene.remove(this.blines); this.blines = null; }
+    if (this.bgeo) { this.bgeo.dispose(); this.bgeo = null; }
+    if (this.blgeo) { this.blgeo.dispose(); this.blgeo = null; }
   }
 
   setNodes(pos: any, n: number) {
@@ -153,9 +375,18 @@ export class Space {
   setLinks(pairs: ArrayLike<number>) {
     this.pairs = Uint32Array.from(pairs);
     const m = this.pairs.length / 2;
-    this.lpos = new Float32Array(m * 6); this.lcol = new Float32Array(m * 8); this.dcol = new Float32Array(m * 8); this.vis = new Uint32Array(m); this.nvis = 0;
+    this.lpos = new Float32Array(m * 6); this.lcol = new Float32Array(m * 8); this.dcol = new Float32Array(m * 8);
+    this.lprog = new Float32Array(m * 2); this.lseed = new Float32Array(m * 2);
+    for (let i = 0; i < m; i++) {
+      this.lprog[i * 2] = 0; this.lprog[i * 2 + 1] = 1;
+      const sd = Math.abs(Math.sin(i * 12.9898 + 1.234) * 43758.5453) % 1;
+      this.lseed[i * 2] = sd; this.lseed[i * 2 + 1] = sd;
+    }
+    this.vis = new Uint32Array(m); this.nvis = 0;
     this.lgeo.setAttribute("position", new BufferAttribute(this.lpos, 3).setUsage(DynamicDrawUsage));
     this.lgeo.setAttribute("color", new BufferAttribute(this.dcol, 4).setUsage(DynamicDrawUsage));
+    this.lgeo.setAttribute("prog", new BufferAttribute(this.lprog, 1));
+    this.lgeo.setAttribute("seed", new BufferAttribute(this.lseed, 1));
     this.lgeo.setDrawRange(0, 0); this.moved();
   }
 
@@ -172,11 +403,16 @@ export class Space {
   }
 
   private clearClouds() {
-    for (const c of this.clouds) { this.scene.remove(c.core); c.core.material.dispose(); for (const w of c.wisps) { this.scene.remove(w.s); w.s.material.dispose(); } }
+    for (const c of this.clouds) {
+      this.scene.remove(c.core); c.core.material.dispose();
+      this.scene.remove(c.swirl); c.swirl.material.dispose();
+      this.scene.remove(c.ring); c.ringMat.dispose();
+      for (const w of c.wisps) { this.scene.remove(w.s); w.s.material.dispose(); }
+    }
     this.clouds = [];
   }
 
-  setClouds(of: ArrayLike<number>, colors: RGB[]) {
+  setClouds(of: ArrayLike<number>, colors: RGB[], accents?: RGB[]) {
     let same = of.length === this.cloudOf.length;
     for (let i = 0; same && i < of.length; i++) if (of[i] !== this.cloudOf[i]) same = false;
     if (!same) { this.cloudOf = Int32Array.from(of); this.cloudMine = []; }
@@ -186,27 +422,50 @@ export class Space {
     if (fresh) {
       this.cloudSig = sig; this.cloudMine = []; this.clearClouds();
       if (!this.cloudTex.length) this.cloudTex = [1, 2, 3, 4].map(cloudTexture);
-      const lit = light(), sprite = (map: Texture, op: number) => {
+      if (!this.swirlTex.length) this.swirlTex = [1, 2, 3].map(nebulaSwirlTexture);
+      const lit = light(), sprite = (map: Texture, op: number, order = -0.5) => {
         const s = new Sprite(new SpriteMaterial({ map, transparent: true, opacity: op, blending: AdditiveBlending, depthWrite: false, depthTest: false }));
-        s.renderOrder = -0.5; s.visible = !lit; this.scene.add(s); return s;
+        s.renderOrder = order; s.visible = !lit; this.scene.add(s); return s;
       };
       const members: number[][] = count.map(() => []);
       for (let i = 0; i < lim; i++) { const g = this.cloudOf[i]; if (g >= 0 && g < colors.length) members[g].push(i); }
       count.forEach((m, g) => {
         if (!m) return;
-        const { rnd, gauss } = prng(g * 7919 + 13), k = Math.min(48, 5 + Math.round(m / 9)), fade = 40 / (k * 4 + 20) + 0.6, wisps = [];
+        const { rnd, gauss } = prng(g * 7919 + 13), k = Math.min(48, 6 + Math.round(m / 8)), fade = 42 / (k * 4 + 20) + 0.62, wisps = [];
         for (let j = 0; j < k; j++) {
-          const op = (0.05 + rnd() * 0.05) * fade, s = sprite(this.cloudTex[j % 4], op);
+          const isAccent = j % 3 === 0;
+          const op = (0.06 + rnd() * 0.06) * fade * (isAccent ? 1.15 : 1), s = sprite(this.cloudTex[j % 4], op, -0.5);
           s.material.rotation = rnd() * 6.2832;
-          wisps.push({ s, i: members[g][Math.floor(rnd() * m)], at: [gauss() * 0.35, gauss() * 0.25, gauss() * 0.35] as [number, number, number], k: (2.4 + rnd() * 1.8) * 1.5, op, r: 40 });
+          wisps.push({
+            s, i: members[g][Math.floor(rnd() * m)],
+            at: [gauss() * 0.36, gauss() * 0.26, gauss() * 0.36] as [number, number, number],
+            k: (2.3 + rnd() * 1.9) * (isAccent ? 1.7 : 1.45), op, r: 40,
+            spin: (rnd() < 0.5 ? -1 : 1) * (0.012 + rnd() * 0.02),
+            accent: isAccent,
+          });
         }
-        this.clouds.push({ g, core: sprite(this.glow, 0.07), wisps });
+        const swirl = sprite(this.swirlTex[g % this.swirlTex.length], 0.16, -0.6);
+        swirl.material.rotation = rnd() * 6.2832;
+        const ringOp = m === 1 ? 0.42 : 0.26;
+        const ringMat = new MeshBasicMaterial({ map: this.ringTex, transparent: true, opacity: ringOp, blending: AdditiveBlending, side: DoubleSide, depthWrite: false, depthTest: false });
+        const ring = new Mesh(this.ringGeo, ringMat);
+        ring.rotation.set(1.08 + (rnd() - 0.5) * 0.45, (rnd() - 0.5) * 0.5, rnd() * 6.2832);
+        ring.renderOrder = -0.35; ring.frustumCulled = false; ring.visible = !lit && !this.brainScale;
+        this.scene.add(ring);
+        this.clouds.push({ g, core: sprite(this.glow, 0.13, -0.45), swirl, ring, ringMat, ringOp, ringSpin: (g % 2 ? -1 : 1) * (0.045 + rnd() * 0.03), wisps });
       });
     }
+    const enrich = (g: RGB) => {
+      const l = (g[0] + g[1] + g[2]) / 3, rich = (v: number) => Math.max(0, Math.min(1, l + (v - l) * 1.45));
+      return new Color(rich(g[0]), rich(g[1]), rich(g[2]));
+    };
     for (const c of this.clouds) {
-      const g = colors[c.g] || [1, 1, 1], l = (g[0] + g[1] + g[2]) / 3, rich = (v: number) => Math.max(0, Math.min(1, l + (v - l) * 1.6));
-      const col = new Color(rich(g[0]), rich(g[1]), rich(g[2]));
-      c.core.material.color.copy(col); for (const w of c.wisps) w.s.material.color.copy(col);
+      const pri = enrich(colors[c.g] || [0.4, 0.85, 1.0]);
+      const acc = enrich((accents && accents[c.g]) || colors[c.g] || [0.5, 0.4, 1.0]);
+      c.core.material.color.copy(pri).lerp(new Color(1, 1, 1), 0.18);
+      c.swirl.material.color.copy(acc);
+      c.ringMat.color.copy(pri).lerp(acc, 0.32);
+      for (const w of c.wisps) w.s.material.color.copy(w.accent ? acc : pri);
     }
     if (!same || fresh) this.placeClouds(true);
     this.need();
@@ -214,10 +473,12 @@ export class Space {
 
   private thin() {
     if (!this.clouds.length || light()) return;
-    const cam = this.camera.position, fade = (s: Sprite) => Math.max(0, Math.min(1, (cam.distanceTo(s.position) - s.scale.x * 0.12) / (s.scale.x * 0.5)));
+    const cam = this.camera.position, fade = (pos: Vector3, scaleX: number) => Math.max(0, Math.min(1, (cam.distanceTo(pos) - scaleX * 0.12) / (scaleX * 0.5)));
     for (const c of this.clouds) {
-      const f = fade(c.core); c.core.material.opacity = 0.07 * f; c.core.visible = f > 0.01;
-      for (const w of c.wisps) { const g = fade(w.s); w.s.material.opacity = w.op * g; w.s.visible = g > 0.01; }
+      const f = fade(c.core.position, c.core.scale.x); c.core.material.opacity = 0.13 * f; c.core.visible = f > 0.01;
+      const fs = fade(c.swirl.position, c.swirl.scale.x); c.swirl.material.opacity = 0.16 * fs; c.swirl.visible = fs > 0.01;
+      const fr = fade(c.ring.position, c.ring.scale.x * 0.72); c.ringMat.opacity = c.ringOp * fr; c.ring.visible = !this.brainScale && fr > 0.01;
+      for (const w of c.wisps) { const g = fade(w.s.position, w.s.scale.x); w.s.material.opacity = w.op * g; w.s.visible = g > 0.01; }
     }
   }
 
@@ -241,7 +502,7 @@ export class Space {
     }
     for (const c of this.clouds) {
       const m = sum[c.g * 4 + 3]; if (!m) continue;
-      const cx = sum[c.g * 4] / m, cy = sum[c.g * 4 + 1] / m, cz = sum[c.g * 4 + 2] / m, s = Math.max(22, Math.sqrt(spread[c.g] / (3 * m)));
+      const cx = sum[c.g * 4] / m, cy = sum[c.g * 4 + 1] / m, cz = sum[c.g * 4 + 2] / m, s = Math.max(24, Math.sqrt(spread[c.g] / (3 * m)));
       const q = Math.min(m - 1, Math.max(6, Math.round(m / Math.max(1, c.wisps.length)))), list = this.cloudMine[c.g];
       let local = 0;
       if (this.cloudD.length < list.length) this.cloudD = new Float64Array(list.length);
@@ -250,13 +511,18 @@ export class Space {
         if (size) {
           const d = this.cloudD;
           for (let k = 0; k < list.length; k++) { const j = list[k] * 3; d[k] = (p[j] - p[a]) ** 2 + (p[j + 1] - p[a + 1]) ** 2 + (p[j + 2] - p[a + 2]) ** 2; }
-          w.r = Math.max(40, Math.min(Math.max(40, s), Math.sqrt(kth(d, list.length, q)) * 0.7));
+          w.r = Math.max(40, Math.min(Math.max(40, s), Math.sqrt(kth(d, list.length, q)) * 0.72));
         }
         const r = w.r; local += r;
-        w.s.position.set(p[a] + w.at[0] * r, p[a + 1] + w.at[1] * r, p[a + 2] + w.at[2] * r); w.s.scale.set(w.k * r, w.k * r, 1);
+        w.s.position.set(p[a] + w.at[0] * r, p[a] + w.at[1] * r, p[a + 2] + w.at[2] * r);
+        w.s.position.set(p[a] + w.at[0] * r, p[a + 1] + w.at[1] * r, p[a + 2] + w.at[2] * r);
+        w.s.scale.set(w.k * r, w.k * r, 1);
       }
       const r = c.wisps.length ? local / c.wisps.length : s;
-      c.core.position.set(cx, cy, cz); c.core.scale.set(r * 2.6, r * 2.6, 1);
+      const clusterSpan = Math.max(r * 1.45, s * 2.15);
+      c.core.position.set(cx, cy, cz); c.core.scale.set(r * 2.8, r * 2.8, 1);
+      c.swirl.position.set(cx, cy, cz); c.swirl.scale.set(clusterSpan * 2.5, clusterSpan * 2.5, 1);
+      c.ring.position.set(cx, cy, cz); c.ring.scale.set(clusterSpan * 2.05, clusterSpan * 2.05, 1);
     }
   }
 
@@ -305,6 +571,7 @@ export class Space {
     return Math.max(30, r / Math.sin(Math.min(v, hz)) * 1.18);
   }
   bounds() {
+    if (this.brainScale > 0) return { c: this.brainCenter.clone(), r: this.brainScale * 1.48 };
     const p = this.pos, n = this.n;
     if (!n) return { c: new Vector3(), r: 100 };
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -342,6 +609,7 @@ export class Space {
   }
 
   setInset(px: number) { px = Math.max(0, Math.round(px)); if (px !== this.insetTo) { this.insetTo = px; this.need(); } }
+
   private slide(dt: number) {
     if (this.inset === this.insetTo) return false;
     const d = this.insetTo - this.inset, k = this.hooks.still() || Math.abs(d) < 0.5 ? 1 : 1 - Math.pow(0.85, dt > 0 ? dt / 16.667 : 1);
@@ -385,7 +653,7 @@ export class Space {
     const turning = this.controls.update();
     const pulsing = !still && (!light() || this.hooks.pulsing());
     const busy = moving || flying || easing || turning || zooming;
-    this.draw(now, busy || asked || !pulsing || now - this.placed > 250);
+    this.draw(now, dt, busy || asked || !pulsing || now - this.placed > 250);
     if (busy || pulsing) this.ask();
   }
 
@@ -397,9 +665,50 @@ export class Space {
     this.camera.position.copy(t).addScaledVector(v, nd / d);
     return true;
   }
-  private draw(now: number, layout = true) {
+  private draw(now: number, dt: number, layout = true) {
+    const still = this.hooks.still(), sec = dt / 1000;
+    if (!still && !light()) {
+      this.dust.rotation.y += sec * 0.008;
+      for (const c of this.clouds) {
+        c.swirl.material.rotation += sec * c.ringSpin * 0.4;
+        c.ring.rotation.z += sec * c.ringSpin;
+        for (const w of c.wisps) w.s.material.rotation += sec * w.spin;
+      }
+    }
     this.thin();
-    this.setU("uTime", now / 1000); this.setU("uStill", this.hooks.still() ? 1 : 0);
+    // Update Cortex Boot sweep (brainstem upward to crown)
+    if (this.bootStart >= 0 && this.brainScale > 0 && !still && !light()) {
+      const p = Math.min(1, (now - this.bootStart) / this.bootDur);
+      const e = 1 - Math.pow(1 - p, 3);
+      const yLo = this.brainCenter.y - this.brainScale * 1.25;
+      const yHi = this.brainCenter.y + this.brainScale * 1.25;
+      const y = yLo + (yHi - yLo) * e;
+      const band = this.brainScale * 0.22;
+      for (const m of [this.pmat, this.dmat, this.lmat]) {
+        m.uniforms.uBootY.value = p >= 1 ? 1e6 : y;
+        m.uniforms.uBootBand.value = p >= 1 ? 0 : band;
+      }
+      if (p >= 1) this.bootStart = -1;
+    } else if (this.bootStart >= 0) {
+      this.bootStart = -1;
+      for (const m of [this.pmat, this.dmat, this.lmat]) { m.uniforms.uBootY.value = 1e6; m.uniforms.uBootBand.value = 0; }
+    }
+    // Update spherical electrical cascade wave
+    if (this.waveStart >= 0 && !still && !light()) {
+      const p = Math.min(1, (now - this.waveStart) / this.waveDur);
+      const span = Math.max(220, this.brainScale * 2.4);
+      const r = span * p;
+      const amp = this.waveAmp * Math.sin(p * Math.PI) * (1 - p * 0.35);
+      for (const m of [this.pmat, this.dmat, this.lmat]) {
+        m.uniforms.uWaveR.value = r;
+        m.uniforms.uWaveAmp.value = p >= 1 ? 0 : amp;
+      }
+      if (p >= 1) this.waveStart = -1;
+    } else if (this.waveStart >= 0) {
+      this.waveStart = -1;
+      for (const m of [this.pmat, this.dmat, this.lmat]) m.uniforms.uWaveAmp.value = 0;
+    }
+    this.setU("uTime", now / 1000); this.setU("uStill", still ? 1 : 0);
     this.renderer.render(this.scene, this.camera);
     if (layout) { this.place(); this.placed = now; }
     this.drawn++;
@@ -440,7 +749,10 @@ export class Space {
       if (l.rank > 0 && taken.some((t) => x0 < t[2] && x0 + w > t[0] && y0 < t[3] && y0 + h > t[1])) continue;
       taken.push([x0 - 8, y0 - 5, x0 + w + 8, y0 + h + 5]);
       tag.style.transform = `translate(${Math.round(x0)}px,${Math.round(y0)}px)`;
-      if ((tag.style.color || "") !== (l.color || "")) tag.style.color = l.color || "";
+      if ((tag.style.getPropertyValue("--g3-cat") || "") !== (l.color || "")) {
+        if (l.color) tag.style.setProperty("--g3-cat", l.color);
+        else tag.style.removeProperty("--g3-cat");
+      }
       const op = String(Math.round(o * 100) / 100);
       if (tag.style.opacity !== op) tag.style.opacity = op;
       shown.add(key);
@@ -524,10 +836,15 @@ export class Space {
   dispose() {
     this.gone = true; this.sleep();
     this.off.forEach((f) => f()); this.off = [];
-    this.controls.dispose(); this.glow.dispose();
-    this.clearClouds(); this.cloudTex.forEach((t) => t.dispose()); this.cloudTex = [];
-    for (const g of [this.pgeo, this.lgeo, this.sgeo]) g.dispose();
-    for (const m of [this.pmat, this.lmat, this.smat]) m.dispose();
+    this.controls.dispose(); this.glow.dispose(); this.ringTex.dispose(); this.ringGeo.dispose();
+    this.clearBrain();
+    this.clearClouds();
+    for (const b of this.backdrop) { this.scene.remove(b); b.material.dispose(); }
+    this.backdrop = [];
+    this.cloudTex.forEach((t) => t.dispose()); this.cloudTex = [];
+    this.swirlTex.forEach((t) => t.dispose()); this.swirlTex = [];
+    for (const g of [this.pgeo, this.lgeo, this.sgeo, this.dgeo]) g.dispose();
+    for (const m of [this.pmat, this.lmat, this.smat, this.dmat]) m.dispose();
     this.renderer.dispose(); this.renderer.forceContextLoss();
     this.canvas.remove(); this.overlay.remove(); this.tags.clear();
   }

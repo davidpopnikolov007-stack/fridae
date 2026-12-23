@@ -7,6 +7,8 @@ import { cell, store } from "../store";
 import { md } from "../chat/md";
 import { wireChips } from "../chat/appTools";
 import { KnowledgeMap, learned, linkKey, shown, type Graph } from "./kmap";
+import { BrainHud } from "./BrainHud";
+import { HoloWorkshop } from "../stark/HoloWorkshop";
 import { pointerMoved, useSlideOn } from "../ui/slide";
 import { Lens, X } from "../ui/icons";
 import { setMode } from "./mode";
@@ -285,6 +287,8 @@ export function Knowledge() {
       <div class="g3 kn-host" ref={host} role="img" aria-label={map ? `Map of ${map.g.notes.length} notes in ${map.cats.length} ${map.cats.length === 1 ? "category" : "categories"} (${map.cats.join(", ")}), and ${map.g.links.length} links between them` : "Map of your notes"} />
       {words && <p class={state === "error" ? "kn-state coffee-inline" : "kn-state"}>{words}{state === "error" && <> <button class="linkish" onClick={() => again.current()}>Try again</button></>}</p>}
       {map && <LearnedChip map={map} />}
+      {map && <BrainHud map={map} hideRight={open >= 0} />}
+      {map && <HoloWorkshop map={map} hideRight={open >= 0} />}
       {map && open >= 0 && <Panel map={map} i={open} go={setOpen} close={() => setOpen(-1)} reload={() => again.current()} machine={machine} />}
     </div>
   );
