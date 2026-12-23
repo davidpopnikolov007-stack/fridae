@@ -1,13 +1,17 @@
 /* Human-Memory Brain Lobes & Curated Candid Phone-Shot Archive:
    Enriches the 3D Neural Brain graph with purely visual personal-memory subcategories
-   (Memories, Friends, Family, Selfies, Food, Places, School) so the brain visually maps out
-   human life memories alongside knowledge notes, blending local camera roll photos with
-   candid, in-the-moment phone-shot online images. */
+   (Memories, Friends, Family, Selfies, Food, Places, School).
+   - Most personal nodes are TEXT-ONLY memories ("Trip to Vienna with family", "Alex's house",
+     "Grandma's cake", "Recipes", etc.) that pull up a clean text memory card when picked up.
+   - Only a FEW nodes across the brain pull up a single photo (blending local camera roll +
+     candid phone-shot online images) or ask for an any-text passkey to reveal 1 photo. */
 import type { Graph, Note } from "../overview/kmap";
 
 export type MindCategory = "Memories" | "Friends" | "Family" | "Selfies" | "Food" | "Places" | "School";
 
 export const MIND_CATEGORIES: MindCategory[] = ["Memories", "Friends", "Family", "Selfies", "Food", "Places", "School"];
+
+export type MindNodeAction = "text" | "photo" | "password";
 
 export type CandidPhoto = {
   id: string;
@@ -49,93 +53,102 @@ export const CANDID_ONLINE_PHOTOS: CandidPhoto[] = [
   { id: "web-sf-1", category: "Selfies", name: "Casual phone selfie", url: "https://live.staticflickr.com/65535/55722146060_ef32ff908b_z.jpg" },
 ];
 
+export type MindNodeSpec = {
+  title: string;
+  section: string;
+  sentence: string;
+  action: MindNodeAction;
+  /** Short personal memory text displayed on text-only cards */
+  memo?: string;
+};
+
 type MindTemplate = {
   category: MindCategory;
-  nodes: { title: string; section: string; sentence: string }[];
+  nodes: MindNodeSpec[];
 };
 
 const MIND_TEMPLATES: MindTemplate[] = [
   {
-    category: "Memories",
+    category: "Family",
     nodes: [
-      { title: "Core Memories", section: "Archive", sentence: "Anchors favorite moments and defining snapshots preserved in long-term visual memory." },
-      { title: "Golden Hour", section: "Moments", sentence: "Captures warm twilight scenes and unrepeatable everyday snapshots from the camera roll." },
-      { title: "Throwbacks", section: "Timeline", sentence: "Stores older highlights and nostalgic scenes linked across earlier chapters." },
-      { title: "Late Nights", section: "Moments", sentence: "Preserves after-hours snapshots, quiet moods, and spontaneous midnight memories." },
-      { title: "Vault Fragment", section: "Encrypted", sentence: "Encrypted personal memory node awaiting passkey authentication to reveal a visual frame." },
+      { title: "Trip to Vienna with family", section: "Trips", action: "text", memo: "Walking through Stephansplatz in the evening, grabbing warm pretzels, and getting lost near the tram stop.", sentence: "Personal memory of the family trip to Vienna, late walks, and favorite stops." },
+      { title: "Sunday dinners at home", section: "Home", action: "text", memo: "Everyone crowded around the kitchen table talking over each other until midnight.", sentence: "Stores recurring family dinners, loud conversations, and familiar home routines." },
+      { title: "Holiday traditions", section: "Milestones", action: "text", memo: "Putting up the lights early, arguing over the playlist, and staying up way too late.", sentence: "Preserves birthdays, holidays, and milestone moments spent together." },
+      { title: "Family snapshots", section: "Moments", action: "photo", sentence: "Holds a candid visual snapshot from time spent at home with family." },
+      { title: "Family Lockbox", section: "Encrypted", action: "password", sentence: "Encrypted family memory node requiring passkey entry to reveal a snapshot." },
     ],
   },
   {
     category: "Friends",
     nodes: [
-      { title: "Squad Hangouts", section: "Social", sentence: "Maps group photos, inside jokes, and shared moments captured with close friends." },
-      { title: "Weekend Nights", section: "Social", sentence: "Collects outings, rides, and spontaneous nights out with the crew." },
-      { title: "Group Shots", section: "People", sentence: "Clusters multi-person photos and candid moments from time spent together." },
-      { title: "Good Times", section: "Social", sentence: "Links celebratory highlights, live shows, and high-energy group memories." },
-      { title: "Private Crew Vault", section: "Encrypted", sentence: "Passkey-protected social node holding an encrypted snapshot from your circle." },
-    ],
-  },
-  {
-    category: "Family",
-    nodes: [
-      { title: "Family Moments", section: "Home", sentence: "Holds close portraits and everyday snapshots shared with family." },
-      { title: "Home Archive", section: "Home", sentence: "Connects familiar rooms, gatherings, and comforting memories from home." },
-      { title: "Celebrations", section: "Milestones", sentence: "Preserves birthdays, holidays, and milestone moments captured together." },
-      { title: "Close Circle", section: "People", sentence: "Links duo portraits and personal memories with the people closest to you." },
-      { title: "Family Lockbox", section: "Encrypted", sentence: "Encrypted family memory node requiring passkey entry to reveal a visual record." },
-    ],
-  },
-  {
-    category: "Selfies",
-    nodes: [
-      { title: "Front Camera", section: "Portraits", sentence: "Indexes front-camera snapshots and quick self-portraits from your gallery." },
-      { title: "Photo Booth", section: "Portraits", sentence: "Pulls candid laptop Photo Booth captures and spontaneous expressions." },
-      { title: "Mirror Checks", section: "Fits", sentence: "Maps outfit checks, styling shots, and personal portrait frames." },
-      { title: "Mood Snapshots", section: "Portraits", sentence: "Tracks shifting expressions, haircuts, and personal timeline frames." },
-      { title: "Selfie Vault", section: "Encrypted", sentence: "Locked personal portrait node awaiting passkey authentication." },
+      { title: "Alex's house", section: "Hangouts", action: "text", memo: "Basement setup, half-empty soda cans, controllers everywhere, and laughing until 2 AM.", sentence: "Maps late-night hangouts, gaming sessions, and inside jokes at Alex's house." },
+      { title: "Late night drive", section: "Social", action: "text", memo: "Windows down, aux cord fights, and pulling into the drive-thru after midnight.", sentence: "Remembers spontaneous night drives and music sessions with the crew." },
+      { title: "Inside jokes", section: "People", action: "text", memo: "Half-finished quotes nobody else would ever understand out of context.", sentence: "Keeps running jokes, nicknames, and shared stories from close friends." },
+      { title: "Weekend hangout", section: "Social", action: "photo", sentence: "Captures a candid visual moment out with friends." },
+      { title: "Private Crew Vault", section: "Encrypted", action: "password", sentence: "Passkey-protected social node holding an encrypted snapshot from your circle." },
     ],
   },
   {
     category: "Food",
     nodes: [
-      { title: "Food Cravings", section: "Taste", sentence: "Stores memorable meals, favorite dishes, and cravings captured on camera." },
-      { title: "Restaurants", section: "Dining", sentence: "Maps dining spots, plated dishes, and table spreads from nights out." },
-      { title: "Drinks & Coffee", section: "Cafes", sentence: "Collects coffee runs, cold drinks, and cafe stops across your visual archive." },
-      { title: "Late Snacks", section: "Taste", sentence: "Preserves burgers, fries, and late-night comfort food snapshots." },
-      { title: "Secret Menu", section: "Encrypted", sentence: "Encrypted culinary memory node — enter any passkey to reveal a snapshot." },
-    ],
-  },
-  {
-    category: "Places",
-    nodes: [
-      { title: "Travel & Flights", section: "World", sentence: "Maps flights, window views, and memorable trips captured along the way." },
-      { title: "Road Trips", section: "Views", sentence: "Preserves car window shots, train rides, and scenic stretches on the move." },
-      { title: "City Walks", section: "Streets", sentence: "Collects street snapshots, airports, and neighborhoods you passed through." },
-      { title: "Outdoors", section: "Views", sentence: "Connects sunsets, skies, and open-air moments from your travels." },
-      { title: "Hidden Coordinates", section: "Encrypted", sentence: "Classified travel node awaiting passkey entry to project a memory frame." },
+      { title: "Grandma's cake", section: "Favorites", action: "text", memo: "Warm chocolate sponge straight out of the oven — still tastes better than anything from a bakery.", sentence: "Holds the memory of Grandma's homemade cake and kitchen smell." },
+      { title: "Recipes", section: "Kitchen", action: "text", memo: "Garlic butter pasta, crispy oven potatoes, and the exact iced-coffee ratio that actually works.", sentence: "Stores go-to homemade recipes, comfort meals, and handwritten tweaks." },
+      { title: "Late night cravings", section: "Taste", action: "text", memo: "Crinkle fries, cold soda, and deciding where to eat for forty minutes straight.", sentence: "Tracks favorite comfort snacks and late-night food runs." },
+      { title: "Table snapshots", section: "Dining", action: "photo", sentence: "Reveals a casual phone snapshot of a meal or coffee run." },
     ],
   },
   {
     category: "School",
     nodes: [
-      { title: "Classroom", section: "Campus", sentence: "Captures classroom desks, lectures, and everyday school moments." },
-      { title: "Hallway Lockers", section: "Campus", sentence: "Maps between-class hallways, lockers, and quick campus snapshots." },
-      { title: "Study Desk", section: "Notes", sentence: "Preserves late-night study sessions, notebooks, and exam cramming." },
-      { title: "Library & Campus", section: "Campus", sentence: "Collects library tables, quad walks, and everyday student life." },
-      { title: "School Locker Vault", section: "Encrypted", sentence: "Passkey-locked school memory node revealing a single candid snapshot." },
+      { title: "Lunch table by the window", section: "Campus", action: "text", memo: "Same corner seats every day, trading snacks and rushing to finish homework before next period.", sentence: "Captures everyday school routines and conversations at the lunch table." },
+      { title: "Exam cram notes", section: "Notes", action: "text", memo: "Messy highlighter lines, half-cold coffee, and praying the last chapter isn't on the test.", sentence: "Preserves late-night study sessions, formulas, and pre-exam sprints." },
+      { title: "After-school walk", section: "Campus", action: "text", memo: "Headphones in, backpack heavy, catching the golden hour on the walk back.", sentence: "Links quiet walks home and between-class campus moments." },
+      { title: "Hallway & desk snap", section: "Campus", action: "photo", sentence: "Reveals a candid in-the-moment photo from school or study time." },
+      { title: "School Locker Vault", section: "Encrypted", action: "password", sentence: "Passkey-locked school memory node revealing a single candid snapshot." },
+    ],
+  },
+  {
+    category: "Places",
+    nodes: [
+      { title: "Window seat flights", section: "Travel", action: "text", memo: "Leaning against the cold plastic window watching clouds turn orange over the wing.", sentence: "Remembers flights, boarding gates, and views above the clouds." },
+      { title: "Road trip playlists", section: "Travel", action: "text", memo: "Highway exit signs, gas-station snacks, and watching the scenery blur past.", sentence: "Stores long drives, train rides, and places passed along the way." },
+      { title: "Rainy city streets", section: "Streets", action: "text", memo: "Wet pavement reflecting neon signs while ducking under shop awnings.", sentence: "Collects evening walks and memorable corners of cities you visited." },
+      { title: "Travel snapshot", section: "World", action: "photo", sentence: "Reveals a candid phone-shot travel moment from on the road." },
+      { title: "Hidden Coordinates", section: "Encrypted", action: "password", sentence: "Classified travel node awaiting passkey entry to reveal a memory frame." },
+    ],
+  },
+  {
+    category: "Memories",
+    nodes: [
+      { title: "Parking lot sunsets", section: "Moments", action: "text", memo: "Standing by the car after a long day watching the sky turn deep purple and gold.", sentence: "Anchors quiet golden-hour moments and unrepeatable everyday snapshots." },
+      { title: "Old playlist throwbacks", section: "Timeline", action: "text", memo: "One song comes on and instantly brings back an entire summer.", sentence: "Connects music, seasons, and nostalgic chapters from earlier years." },
+      { title: "Midnight thoughts", section: "Moments", action: "text", memo: "Random 1 AM ideas, quiet rain on the glass, and plans for next year.", sentence: "Preserves after-hours moods and spontaneous midnight reflections." },
+      { title: "Core snapshot", section: "Archive", action: "photo", sentence: "Reveals a single candid snapshot from your personal memory archive." },
+    ],
+  },
+  {
+    category: "Selfies",
+    nodes: [
+      { title: "Mirror fit check", section: "Fits", action: "text", memo: "Quick check before heading out the door — hoodie, sneakers, good lighting.", sentence: "Maps outfit checks and everyday styling moments." },
+      { title: "Post-haircut mood", section: "Portraits", action: "text", memo: "Fresh cut confidence right after stepping out of the shop.", sentence: "Tracks small personal milestones and everyday timeline frames." },
+      { title: "Quick camera snap", section: "Portraits", action: "photo", sentence: "Reveals a single candid front-camera or Photo Booth snapshot." },
     ],
   },
 ];
 
-const SENTENCE_BY_PATH = new Map<string, string>();
+const SPEC_BY_PATH = new Map<string, MindNodeSpec>();
 for (const tmpl of MIND_TEMPLATES) {
   tmpl.nodes.forEach((n, idx) => {
-    SENTENCE_BY_PATH.set(`mind://${tmpl.category}/${idx}`, n.sentence);
+    SPEC_BY_PATH.set(`mind://${tmpl.category}/${idx}`, n);
   });
 }
 
+export function mindSpecFor(path: string): MindNodeSpec | null {
+  return SPEC_BY_PATH.get(path) || null;
+}
+
 export function mindSentenceFor(path: string): string | null {
-  return SENTENCE_BY_PATH.get(path) || null;
+  return SPEC_BY_PATH.get(path)?.sentence || null;
 }
 
 export function mindCategoryOf(path: string): MindCategory | null {
@@ -145,7 +158,15 @@ export function mindCategoryOf(path: string): MindCategory | null {
 }
 
 export function isMindEncryptedNode(note: Note): boolean {
-  return note.path.startsWith("mind://") && note.section === "Encrypted";
+  return SPEC_BY_PATH.get(note.path)?.action === "password";
+}
+
+export function isMindPhotoNode(note: Note): boolean {
+  return SPEC_BY_PATH.get(note.path)?.action === "photo";
+}
+
+export function isMindTextNode(note: Note): boolean {
+  return SPEC_BY_PATH.get(note.path)?.action === "text";
 }
 
 /* Merge the 7 human-memory subcategories purely visually into the 3D Brain graph. */
@@ -169,20 +190,18 @@ export function mergeMindGraph(base: Graph): Graph {
         category: tmpl.category,
         section: spec.section,
         sectionKind: "section",
-        kind: spec.section === "Encrypted" ? "skill" : "note",
+        kind: spec.action === "password" ? "skill" : "note",
         shelf: "mind",
         path: `mind://${tmpl.category}/${idx}`,
       });
     });
     lobeFirstId.push(ids[0]);
-    // Connect nodes within each lobe like organic neural pathways
     for (let i = 0; i < ids.length; i++) {
       links.push([ids[i], ids[(i + 1) % ids.length]]);
       if (i > 1) links.push([ids[0], ids[i]]);
     }
   }
 
-  // Bridge neighboring human-memory lobes subtly so electrical cascades flow naturally across the cortex
   for (let i = 0; i < lobeFirstId.length; i++) {
     links.push([lobeFirstId[i], lobeFirstId[(i + 1) % lobeFirstId.length]]);
   }

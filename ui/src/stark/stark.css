@@ -238,6 +238,14 @@ html[data-appearance="light"] .wk-root { display: none; }
     repeating-linear-gradient(0deg, rgba(56, 189, 248, 0.07) 0 1px, transparent 1px 4px),
     linear-gradient(180deg, rgba(56, 189, 248, 0.10) 0%, transparent 28%, transparent 72%, rgba(56, 189, 248, 0.12) 100%);
 }
+/* Text-only personal memory card anchored to a 3D brain node */
+.bgal-proj.bgal-proj-text {
+  width: 232px; margin: -112px 0 0 -116px; padding: 7px 9px 9px;
+  border-color: rgba(125, 211, 252, 0.36);
+}
+.bgal-memo-body { padding: 2px 2px 1px; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif; }
+.bgal-memo-title { display: block; font-size: 12.5px; font-weight: 600; color: #f8fafc; letter-spacing: -0.01em; line-height: 1.3; margin-bottom: 3px; }
+.bgal-memo-copy { margin: 0; font-size: 11px; line-height: 1.42; color: rgba(203, 213, 225, 0.84); }
 
 /* Dark frosted backdrop for in-Fursdae password challenge */
 .bgal-backdrop {

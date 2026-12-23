@@ -1,17 +1,26 @@
-/* In-Fursdae 3D Brain Single-Photo Memory Projector & Any-Password Vault:
+/* In-Fursdae 3D Brain Memory Projector & Any-Password Vault:
    - Zero previews or lock badges prior to picking up a node — the brain stays cleanly labelled
      by subcategories (Family, Friends, Food, Selfies, Memories, Places, School, etc.).
-   - Picking up (hand pinch-pull) or clicking a node reveals 1 single photo directly on that node
-     (mixing the user's local camera roll with candid phone-shot online images), OR opens an
-     in-Fursdae password prompt where ANY typed text + Enter immediately reveals 1 photo.
+   - Most personal nodes are TEXT-ONLY memories ("Trip to Vienna with family", "Alex's house",
+     "Grandma's cake", "Recipes", etc.) that open a sleek 3D-tracked holographic text card.
+   - ONLY A FEW nodes pull up 1 photo (blending the user's local camera roll + candid phone-shot
+     online images), and a few encrypted nodes prompt for any-text passkey -> 1 photo.
    - NEVER opens a gallery overlay and NEVER launches an external app.
-   - Hand tracking pinch on top of a photo's top-right X button closes that photo preview cleanly. */
+   - Hand tracking pinch on top of any open card's top-right X button closes it cleanly. */
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api } from "../api";
 import { at } from "../remote/route";
 import type { KnowledgeMap } from "../overview/kmap";
 import type { HandData } from "./handTracker";
-import { CANDID_ONLINE_PHOTOS, MIND_CATEGORIES, isMindEncryptedNode, mindCategoryOf } from "./brainMind";
+import {
+  CANDID_ONLINE_PHOTOS,
+  MIND_CATEGORIES,
+  isMindEncryptedNode,
+  isMindPhotoNode,
+  isMindTextNode,
+  mindCategoryOf,
+  mindSpecFor,
+} from "./brainMind";
 import { cipherSignature } from "./cipher";
 import { playBoot, playComplete, playScan, playTick } from "./sfx";
 
@@ -21,6 +30,10 @@ export type GalleryItem = {
   name: string;
   category?: string;
 };
+
+type ProjectedCard =
+  | { kind: "photo"; pic: GalleryItem }
+  | { kind: "text"; title: string; category: string; memo: string };
 
 type Props = {
   map: KnowledgeMap;
@@ -56,8 +69,8 @@ function interleaveMixed(localList: GalleryItem[], onlineList: GalleryItem[]): G
 export function BrainGallery({ map, active, machine = "", pickGuardRef, handInterceptRef, onOpenNote }: Props) {
   const [localPhotos, setLocalPhotos] = useState<GalleryItem[]>([]);
 
-  // Active holographic single-photo projections pinned onto 3D brain nodes (nodeIdx -> GalleryItem)
-  const [projected, setProjected] = useState<Record<number, GalleryItem>>({});
+  // Active 3D-tracked holographic cards pinned onto picked-up brain nodes (single photo OR text memory)
+  const [projected, setProjected] = useState<Record<number, ProjectedCard>>({});
   // Password modal state for locked vault nodes (unlocks straight into 1 photo — never a gallery!)
   const [pwNode, setPwNode] = useState<number>(-1);
   const [pwVal, setPwVal] = useState("");
@@ -108,34 +121,35 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
     return { allMixed: all, byCategory: mixedByCat };
   }, [localPhotos]);
 
-  // Classify which nodes show 1 photo on pickup vs which ask for a password first
+  // Only a FEW nodes pull up photos or passwords; most personal mind nodes pull up text memories!
   const assignment = useMemo(() => {
     const notes = map.g.notes;
-    const mindPhotoNodes: number[] = [];
-    const mindLockNodes: number[] = [];
+    const photoSet = new Set<number>();
+    const lockSet = new Set<number>();
+    const textSet = new Set<number>();
     const otherNodes: number[] = [];
 
     notes.forEach((note, i) => {
       if (note.path.startsWith("mind://")) {
-        if (isMindEncryptedNode(note)) mindLockNodes.push(i);
-        else mindPhotoNodes.push(i);
+        if (isMindEncryptedNode(note)) lockSet.add(i);
+        else if (isMindPhotoNode(note)) photoSet.add(i);
+        else if (isMindTextNode(note)) textSet.add(i);
       } else {
         otherNodes.push(i);
       }
     });
 
+    // Only a couple of random workspace nodes get a surprise photo or password lock
     const shuffledOther = shuffle(otherNodes);
-    const otherPhotoCount = Math.min(12, Math.round(otherNodes.length * 0.25));
-    const otherLockCount = Math.min(10, Math.round(otherNodes.length * 0.20));
-    const otherPhotos = shuffledOther.slice(0, otherPhotoCount);
-    const otherLocks = shuffledOther.slice(otherPhotoCount, otherPhotoCount + otherLockCount);
+    const extraPhotos = Math.min(2, shuffledOther.length);
+    const extraLocks = Math.min(2, Math.max(0, shuffledOther.length - extraPhotos));
+    for (let k = 0; k < extraPhotos; k++) photoSet.add(shuffledOther[k]);
+    for (let k = extraPhotos; k < extraPhotos + extraLocks; k++) lockSet.add(shuffledOther[k]);
 
-    const photoSet = new Set<number>([...mindPhotoNodes, ...otherPhotos]);
-    const lockSet = new Set<number>([...mindLockNodes, ...otherLocks]);
-    return { photoSet, lockSet };
+    return { photoSet, lockSet, textSet };
   }, [map]);
 
-  // Pick 1 photo for a node: matching subcategory for personal memory lobes, or random unrelated for workspace nodes
+  // Pick 1 photo for a photo/unlocked node: matching subcategory for mind lobes, random for workspace nodes
   const pickOnePhotoFor = (nodeIdx: number): GalleryItem | null => {
     const note = map.g.notes[nodeIdx];
     const mCat = note ? mindCategoryOf(note.path) : null;
@@ -149,7 +163,7 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
     return pool[k % pool.length];
   };
 
-  const closePhoto = (nodeIdx: number) => {
+  const closeCard = (nodeIdx: number) => {
     playTick();
     setProjected((cur) => {
       if (!(nodeIdx in cur)) return cur;
@@ -171,10 +185,23 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
     const pic = pickOnePhotoFor(nodeIdx);
     if (!pic) return;
     playComplete();
-    setProjected((cur) => ({ ...cur, [nodeIdx]: pic }));
+    setProjected((cur) => ({ ...cur, [nodeIdx]: { kind: "photo", pic } }));
   };
 
-  // Hand-tracking pinch on top of any open photo's top-right X button closes that photo preview!
+  const revealTextMemory = (nodeIdx: number) => {
+    const note = map.g.notes[nodeIdx];
+    if (!note) return;
+    const spec = mindSpecFor(note.path);
+    const cat = mindCategoryOf(note.path) || note.category || "Memory";
+    const memo = spec?.memo || spec?.sentence || note.title;
+    playTick();
+    setProjected((cur) => ({
+      ...cur,
+      [nodeIdx]: { kind: "text", title: note.title, category: cat, memo },
+    }));
+  };
+
+  // Hand-tracking pinch on top of any open card's top-right X button closes it cleanly!
   useEffect(() => {
     if (!handInterceptRef) return;
     if (!active) {
@@ -191,7 +218,7 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
       }
 
       // Always release consumed pinch IDs only once the user unpinches, and keep suppressing
-      // their pinch even after the last photo closes so closing X never swivels the brain!
+      // their pinch even after the last card closes so closing X never swivels the brain!
       const sp = map.space;
       const hostRect = sp ? sp.host.getBoundingClientRect() : null;
       const hoveredNodes = new Set<number>();
@@ -225,10 +252,10 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
 
         if (nearestNode >= 0) hoveredNodes.add(nearestNode);
 
-        // Fresh pinch directly on top of the photo's X button -> close preview & consume pinch!
+        // Fresh pinch directly on top of the card's X button -> close preview & consume pinch!
         if (h.pinching && nearestNode >= 0) {
           consumedPinchIds.current.add(h.id);
-          closePhoto(nearestNode);
+          closeCard(nearestNode);
           modified = true;
           return { ...h, pinching: false };
         }
@@ -247,7 +274,7 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
     };
   }, [active, map, handInterceptRef]);
 
-  // Intercept mouse clicks on locked vault nodes & photo nodes inside the Brain
+  // Intercept mouse clicks on mind nodes & special photo/locked nodes inside the Brain
   useEffect(() => {
     if (!pickGuardRef) return;
     if (!active) { pickGuardRef.current = null; return; }
@@ -256,8 +283,12 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
         openPasswordFor(nodeIdx);
         return true;
       }
-      if (assignment.photoSet.has(nodeIdx) || map.g.notes[nodeIdx]?.path.startsWith("mind://")) {
+      if (assignment.photoSet.has(nodeIdx)) {
         revealSinglePhoto(nodeIdx);
+        return true;
+      }
+      if (assignment.textSet.has(nodeIdx)) {
+        revealTextMemory(nodeIdx);
         return true;
       }
       return false;
@@ -285,8 +316,10 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
 
       if (assignment.lockSet.has(nodeIdx)) {
         openPasswordFor(nodeIdx);
-      } else if (assignment.photoSet.has(nodeIdx) || map.g.notes[nodeIdx]?.path.startsWith("mind://")) {
+      } else if (assignment.photoSet.has(nodeIdx)) {
         revealSinglePhoto(nodeIdx);
+      } else if (assignment.textSet.has(nodeIdx)) {
+        revealTextMemory(nodeIdx);
       }
     });
     return off;
@@ -321,7 +354,7 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
     }, 220);
   };
 
-  // Track projected 3D node positions smoothly at 60 FPS so open single-photo frames stay glued to their brain node
+  // Track projected 3D node positions smoothly at 60 FPS so open cards stay glued to their brain node
   const projectedKeys = useMemo(() => Object.keys(projected).map(Number), [projected]);
   useEffect(() => {
     if (!active || projectedKeys.length === 0) return;
@@ -368,13 +401,46 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
 
   return (
     <div class="bgal-layer">
-      {/* 1. Single 3D-tracked holographic photo previews revealed ONLY after picking up / unlocking a node */}
+      {/* 1. 3D-tracked holographic cards (single photo OR personal text memory) revealed ONLY after picking up a node */}
       {projectedKeys.map((nodeIdx) => {
-        const pic = projected[nodeIdx];
+        const card = projected[nodeIdx];
         const note = map.g.notes[nodeIdx];
-        if (!pic || !note) return null;
+        if (!card || !note) return null;
         const isMind = note.path.startsWith("mind://");
-        const badge = pic.category || mindCategoryOf(note.path) || "MEMORY";
+
+        if (card.kind === "text") {
+          return (
+            <div
+              key={"proj-" + nodeIdx}
+              ref={bindPin("proj-" + nodeIdx)}
+              data-node={nodeIdx}
+              class="bgal-proj bgal-proj-text"
+              onClick={(ev) => ev.stopPropagation()}
+            >
+              <div class="bgal-proj-head">
+                <span class="bgal-proj-sig">⟠ {card.category.toUpperCase()}</span>
+                <div class="bgal-proj-acts">
+                  <button
+                    ref={bindCloseBtn(nodeIdx)}
+                    type="button"
+                    class="bgal-proj-x"
+                    aria-label="Close memory note"
+                    title="Click or pinch × to close"
+                    onClick={() => closeCard(nodeIdx)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+              <div class="bgal-memo-body">
+                <strong class="bgal-memo-title">{card.title}</strong>
+                <p class="bgal-memo-copy">{card.memo}</p>
+              </div>
+            </div>
+          );
+        }
+
+        const badge = card.pic.category || mindCategoryOf(note.path) || "MEMORY";
         return (
           <div
             key={"proj-" + nodeIdx}
@@ -401,14 +467,14 @@ export function BrainGallery({ map, active, machine = "", pickGuardRef, handInte
                   class="bgal-proj-x"
                   aria-label="Close photo preview"
                   title="Click or pinch × to close"
-                  onClick={() => closePhoto(nodeIdx)}
+                  onClick={() => closeCard(nodeIdx)}
                 >
                   ×
                 </button>
               </div>
             </div>
             <div class="bgal-proj-frame">
-              <img src={pic.url} alt="" />
+              <img src={card.pic.url} alt="" />
               <div class="bgal-proj-scan" aria-hidden="true" />
             </div>
           </div>
