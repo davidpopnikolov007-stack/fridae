@@ -73,23 +73,52 @@ export function pickLaptopCamera(devices: MediaDeviceInfo[]): MediaDeviceInfo | 
   return nonPhone.find((d) => (d.label || "").trim().length > 0) || null;
 }
 
-async function openLaptopWebcam(): Promise<{ stream: MediaStream; label: string }> {
-  const baseVideo = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } };
+async function openDeviceById(deviceId: string): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false,
+    });
+  } catch {
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { exact: deviceId } },
+        audio: false,
+      });
+    } catch {
+      return await navigator.mediaDevices.getUserMedia({
+        video: { deviceId: { ideal: deviceId } },
+        audio: false,
+      });
+    }
+  }
+}
 
+async function openProbeWebcam(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+      audio: false,
+    });
+  } catch {
+    return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+  }
+}
+
+async function openLaptopWebcam(): Promise<{ stream: MediaStream; label: string }> {
   // 1. Check enumerated devices first — if labels are visible, open built-in webcam directly so Continuity Camera is never triggered
   let devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
   const direct = pickLaptopCamera(devices);
   if (direct) {
-    const cam = await navigator.mediaDevices.getUserMedia({
-      video: { ...baseVideo, deviceId: { exact: direct.deviceId } },
-      audio: false,
-    });
-    const trackLabel = cam.getVideoTracks()[0]?.label || direct.label || "Built-in Webcam";
-    if (!PHONE_CAM_RE.test(trackLabel)) {
-      try { localStorage.setItem(CAM_ID_KEY, direct.deviceId); } catch {}
-      return { stream: cam, label: trackLabel };
-    }
-    cam.getTracks().forEach((t) => t.stop());
+    try {
+      const cam = await openDeviceById(direct.deviceId);
+      const trackLabel = cam.getVideoTracks()[0]?.label || direct.label || "Built-in Webcam";
+      if (!PHONE_CAM_RE.test(trackLabel)) {
+        try { localStorage.setItem(CAM_ID_KEY, direct.deviceId); } catch {}
+        return { stream: cam, label: trackLabel };
+      }
+      cam.getTracks().forEach((t) => t.stop());
+    } catch {}
   }
 
   // 2. If labels are hidden before permission grant, try cached built-in laptop camera deviceId
@@ -97,20 +126,20 @@ async function openLaptopWebcam(): Promise<{ stream: MediaStream; label: string 
   try { savedId = localStorage.getItem(CAM_ID_KEY) || ""; } catch {}
   if (savedId) {
     try {
-      const cam = await navigator.mediaDevices.getUserMedia({
-        video: { ...baseVideo, deviceId: { exact: savedId } },
-        audio: false,
-      });
+      const cam = await openDeviceById(savedId);
       const trackLabel = cam.getVideoTracks()[0]?.label || "";
       if (!PHONE_CAM_RE.test(trackLabel)) {
         return { stream: cam, label: trackLabel || "Built-in Webcam" };
       }
       cam.getTracks().forEach((t) => t.stop());
-    } catch {}
+    } catch {
+      try { localStorage.removeItem(CAM_ID_KEY); } catch {}
+    }
   }
 
-  // 3. First-time permission unlock: probe once to read device labels, immediately drop phone/Continuity camera and lock onto built-in webcam
-  const probe = await navigator.mediaDevices.getUserMedia({ video: { ...baseVideo, facingMode: "user" }, audio: false });
+  // 3. First-time permission unlock: probe once with soft constraints to reveal device labels,
+  //    then immediately drop any phone/Continuity camera and lock onto the built-in laptop webcam
+  const probe = await openProbeWebcam();
   const probeTrack = probe.getVideoTracks()[0];
   const probeLabel = probeTrack?.label || "";
   const probeId = probeTrack?.getSettings?.().deviceId || "";
@@ -128,10 +157,7 @@ async function openLaptopWebcam(): Promise<{ stream: MediaStream; label: string 
   if (!laptop) {
     throw new Error("Built-in laptop webcam not found (skipped phone camera).");
   }
-  const cam = await navigator.mediaDevices.getUserMedia({
-    video: { ...baseVideo, deviceId: { exact: laptop.deviceId } },
-    audio: false,
-  });
+  const cam = await openDeviceById(laptop.deviceId);
   const finalLabel = cam.getVideoTracks()[0]?.label || laptop.label || "Built-in Webcam";
   if (PHONE_CAM_RE.test(finalLabel)) {
     cam.getTracks().forEach((t) => t.stop());
