@@ -269,7 +269,8 @@ export function HoloWorkshop({
       return () => window.clearTimeout(t);
     }
     if (hStat.phase === "active") {
-      setHint(idx < 0 ? "Pinch brain to pull a node · Pinch side to swivel · Pinch both hands to zoom" : "Pinch parts to assemble · Spread both hands to explode");
+      const camPrefix = hStat.cameraLabel ? `${hStat.cameraLabel} · ` : "";
+      setHint(idx < 0 ? `${camPrefix}Pinch brain to pull a node · Pinch side to swivel · Pinch both hands to zoom` : `${camPrefix}Pinch parts to assemble · Spread both hands to explode`);
       const t = window.setTimeout(() => setHint(""), 4600);
       return () => window.clearTimeout(t);
     }

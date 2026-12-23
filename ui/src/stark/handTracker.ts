@@ -1,5 +1,6 @@
 /* Lightweight opt-in 2-hand 3D landmark & gesture tracker powered by offline MediaPipe HandLandmarker.
-   - Runs strictly on CPU delegate with downscaled 256x192 capture & throttled ~22 FPS inference (zero UI lag)
+   - Strictly uses the built-in laptop webcam (FaceTime HD / Built-in / MacBook) and rejects iPhone/Continuity cameras
+   - Runs on CPU delegate with aspect-preserving downscaled capture & throttled ~22 FPS inference (zero UI lag)
    - Zero video preview shown — emits smoothed 3D skeletal frames directly to WebGL holographic hands. */
 import { cell } from "../store";
 
@@ -28,9 +29,10 @@ export type HandStatus = {
   phase: "off" | "loading" | "active" | "error";
   error: string;
   handCount: number;
+  cameraLabel: string;
 };
 
-export const handStatus = cell<HandStatus>({ on: false, phase: "off", error: "", handCount: 0 });
+export const handStatus = cell<HandStatus>({ on: false, phase: "off", error: "", handCount: 0, cameraLabel: "" });
 
 type Listener = (frame: HandFrame) => void;
 const listeners = new Set<Listener>();
@@ -42,15 +44,17 @@ let video: HTMLVideoElement | null = null;
 let workCanvas: HTMLCanvasElement | null = null;
 let workCtx: CanvasRenderingContext2D | null = null;
 let rafId = 0;
-let lastVideoTime = -1;
 let lastDetectAt = 0;
 let lastMpTs = 0;
 let demoHands: HandData[] | null = null;
 
-// ~22 Hz throttled CPU inference on 256x192 frame keeps Three.js WebGL locked at 60 FPS
+// ~22 Hz throttled CPU inference on downscaled aspect-correct frame keeps WebGL locked at 60 FPS
 const DETECT_INTERVAL_MS = 45;
-const WORK_W = 256;
-const WORK_H = 192;
+const WORK_MAX_W = 320;
+
+const PHONE_CAM_RE = /iphone|ipad|continuity|desk\s*view|epoccam|camo|iriun|droidcam|obs\s*virtual|virtual\s*cam|ndi/i;
+const LAPTOP_CAM_RE = /facetime|built[- ]?in|macbook|integrated|internal|isight/i;
+const CAM_ID_KEY = "fridae.hand.laptopCamId";
 
 // Per-hand adaptive smoothing & pinch hysteresis state keyed stably by handedness
 const smoothState = new Map<string, { pts: [number, number, number][]; pinching: boolean; seenAt: number }>();
@@ -59,6 +63,82 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 function dist3(a: [number, number, number], b: [number, number, number]) {
   return Math.hypot(a[0] - b[0], a[1] - b[1], (a[2] - b[2]) * 0.55);
+}
+
+export function pickLaptopCamera(devices: MediaDeviceInfo[]): MediaDeviceInfo | null {
+  const cams = devices.filter((d) => d.kind === "videoinput" && d.deviceId);
+  const nonPhone = cams.filter((d) => !PHONE_CAM_RE.test(d.label || ""));
+  const builtIn = nonPhone.find((d) => LAPTOP_CAM_RE.test(d.label || ""));
+  if (builtIn) return builtIn;
+  return nonPhone.find((d) => (d.label || "").trim().length > 0) || null;
+}
+
+async function openLaptopWebcam(): Promise<{ stream: MediaStream; label: string }> {
+  const baseVideo = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } };
+
+  // 1. Check enumerated devices first — if labels are visible, open built-in webcam directly so Continuity Camera is never triggered
+  let devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+  const direct = pickLaptopCamera(devices);
+  if (direct) {
+    const cam = await navigator.mediaDevices.getUserMedia({
+      video: { ...baseVideo, deviceId: { exact: direct.deviceId } },
+      audio: false,
+    });
+    const trackLabel = cam.getVideoTracks()[0]?.label || direct.label || "Built-in Webcam";
+    if (!PHONE_CAM_RE.test(trackLabel)) {
+      try { localStorage.setItem(CAM_ID_KEY, direct.deviceId); } catch {}
+      return { stream: cam, label: trackLabel };
+    }
+    cam.getTracks().forEach((t) => t.stop());
+  }
+
+  // 2. If labels are hidden before permission grant, try cached built-in laptop camera deviceId
+  let savedId = "";
+  try { savedId = localStorage.getItem(CAM_ID_KEY) || ""; } catch {}
+  if (savedId) {
+    try {
+      const cam = await navigator.mediaDevices.getUserMedia({
+        video: { ...baseVideo, deviceId: { exact: savedId } },
+        audio: false,
+      });
+      const trackLabel = cam.getVideoTracks()[0]?.label || "";
+      if (!PHONE_CAM_RE.test(trackLabel)) {
+        return { stream: cam, label: trackLabel || "Built-in Webcam" };
+      }
+      cam.getTracks().forEach((t) => t.stop());
+    } catch {}
+  }
+
+  // 3. First-time permission unlock: probe once to read device labels, immediately drop phone/Continuity camera and lock onto built-in webcam
+  const probe = await navigator.mediaDevices.getUserMedia({ video: { ...baseVideo, facingMode: "user" }, audio: false });
+  const probeTrack = probe.getVideoTracks()[0];
+  const probeLabel = probeTrack?.label || "";
+  const probeId = probeTrack?.getSettings?.().deviceId || "";
+  devices = await navigator.mediaDevices.enumerateDevices().catch(() => [] as MediaDeviceInfo[]);
+  const laptop = pickLaptopCamera(devices);
+
+  if (probeLabel && !PHONE_CAM_RE.test(probeLabel) && (LAPTOP_CAM_RE.test(probeLabel) || !laptop || laptop.deviceId === probeId)) {
+    const keepId = probeId || laptop?.deviceId || "";
+    if (keepId) { try { localStorage.setItem(CAM_ID_KEY, keepId); } catch {} }
+    return { stream: probe, label: probeLabel };
+  }
+
+  // Never allow Continuity / iPhone camera: close probe and switch strictly to built-in laptop webcam
+  probe.getTracks().forEach((t) => t.stop());
+  if (!laptop) {
+    throw new Error("Built-in laptop webcam not found (skipped phone camera).");
+  }
+  const cam = await navigator.mediaDevices.getUserMedia({
+    video: { ...baseVideo, deviceId: { exact: laptop.deviceId } },
+    audio: false,
+  });
+  const finalLabel = cam.getVideoTracks()[0]?.label || laptop.label || "Built-in Webcam";
+  if (PHONE_CAM_RE.test(finalLabel)) {
+    cam.getTracks().forEach((t) => t.stop());
+    throw new Error("Skipped phone camera — built-in laptop webcam is unavailable.");
+  }
+  try { localStorage.setItem(CAM_ID_KEY, laptop.deviceId); } catch {}
+  return { stream: cam, label: finalLabel };
 }
 
 function buildHandData(
@@ -108,7 +188,7 @@ function buildHandData(
   // Scale-invariant pinch distance (thumb tip #4 to index tip #8 relative to palm size)
   const thumb = pts[4], index = pts[8];
   const pinchRatio = dist3(thumb, index) / palmSize;
-  const engage = 0.45, release = 0.64;
+  const engage = 0.46, release = 0.65;
   st.pinching = st.pinching ? pinchRatio < release : pinchRatio < engage;
   const pinchStrength = clamp(1 - (pinchRatio - 0.24) / 0.56, 0, 1);
   const pinchPoint: [number, number, number] = [
@@ -143,9 +223,9 @@ async function ensureLandmarker() {
       baseOptions: { modelAssetPath: "/chunks/mp-hand_landmarker.task", delegate: "CPU" as const },
       runningMode: "VIDEO" as const,
       numHands: 2,
-      minHandDetectionConfidence: 0.38,
-      minHandPresenceConfidence: 0.38,
-      minTrackingConfidence: 0.38,
+      minHandDetectionConfidence: 0.30,
+      minHandPresenceConfidence: 0.30,
+      minTrackingConfidence: 0.30,
     };
     landmarker = await mp.HandLandmarker.createFromOptions(fileset, opts);
     return landmarker;
@@ -174,16 +254,20 @@ function tick() {
     return;
   }
 
-  if (!video || !landmarker || video.readyState < 2) return;
+  if (!video || !landmarker || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) return;
   if (now - lastDetectAt < DETECT_INTERVAL_MS) return;
-  if (video.currentTime === lastVideoTime) return;
-  lastVideoTime = video.currentTime;
   lastDetectAt = now;
 
   try {
     let source: HTMLVideoElement | HTMLCanvasElement = video;
     if (workCanvas && workCtx) {
-      workCtx.drawImage(video, 0, 0, WORK_W, WORK_H);
+      const targetW = Math.min(WORK_MAX_W, video.videoWidth);
+      const targetH = Math.max(120, Math.round(targetW * (video.videoHeight / video.videoWidth)));
+      if (workCanvas.width !== targetW || workCanvas.height !== targetH) {
+        workCanvas.width = targetW;
+        workCanvas.height = targetH;
+      }
+      workCtx.drawImage(video, 0, 0, targetW, targetH);
       source = workCanvas;
     }
     const mpTs = Math.max(lastMpTs + 1, Math.round(now));
@@ -220,40 +304,46 @@ export async function startHands(): Promise<boolean> {
   if (cur.on && cur.phase === "active") return true;
   if (cur.phase === "loading") return false;
   if (!navigator.mediaDevices?.getUserMedia) {
-    handStatus.set({ on: false, phase: "error", error: "Camera unavailable in this window.", handCount: 0 });
+    handStatus.set({ on: false, phase: "error", error: "Camera unavailable in this window.", handCount: 0, cameraLabel: "" });
     return false;
   }
 
-  handStatus.set({ on: true, phase: "loading", error: "", handCount: 0 });
+  handStatus.set({ on: true, phase: "loading", error: "", handCount: 0, cameraLabel: "" });
   try {
-    const [lm, cam] = await Promise.all([
+    const [lm, camInfo] = await Promise.all([
       ensureLandmarker(),
-      navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: "user", frameRate: { ideal: 24, max: 30 } },
-        audio: false,
-      }),
+      openLaptopWebcam(),
     ]);
     if (!handStatus.get().on) {
-      cam.getTracks().forEach((t) => t.stop());
+      camInfo.stream.getTracks().forEach((t) => t.stop());
       return false;
     }
     landmarker = lm;
-    stream = cam;
+    stream = camInfo.stream;
     video = document.createElement("video");
-    video.srcObject = cam;
+    video.srcObject = camInfo.stream;
     video.muted = true;
+    video.autoplay = true;
     video.playsInline = true;
+    video.setAttribute("playsinline", "");
+    video.setAttribute("muted", "");
+    video.setAttribute("aria-hidden", "true");
+    // Attach tiny offscreen video in DOM so macOS WKWebView keeps decoding live frames reliably
+    Object.assign(video.style, {
+      position: "fixed", left: "-4px", top: "-4px", width: "2px", height: "2px",
+      opacity: "0.001", pointerEvents: "none", zIndex: "-1",
+    });
+    document.body.appendChild(video);
     await video.play();
     if (!workCanvas) {
       workCanvas = document.createElement("canvas");
-      workCanvas.width = WORK_W;
-      workCanvas.height = WORK_H;
+      workCanvas.width = WORK_MAX_W;
+      workCanvas.height = 180;
       workCtx = workCanvas.getContext("2d", { willReadFrequently: true });
     }
-    lastVideoTime = -1;
     lastDetectAt = 0;
     smoothState.clear();
-    handStatus.set({ on: true, phase: "active", error: "", handCount: 0 });
+    handStatus.set({ on: true, phase: "active", error: "", handCount: 0, cameraLabel: camInfo.label });
     cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(tick);
     return true;
@@ -263,7 +353,7 @@ export async function startHands(): Promise<boolean> {
     const msg = denied
       ? "Allow camera access in macOS Privacy & Security, then reopen Fursdae."
       : err?.message || "Could not start hand tracking.";
-    handStatus.set({ on: false, phase: "error", error: msg, handCount: 0 });
+    handStatus.set({ on: false, phase: "error", error: msg, handCount: 0, cameraLabel: "" });
     return false;
   }
 }
@@ -274,6 +364,7 @@ export function stopHands() {
   if (video) {
     try { video.pause(); } catch {}
     video.srcObject = null;
+    try { video.remove(); } catch {}
     video = null;
   }
   if (stream) {
@@ -282,7 +373,7 @@ export function stopHands() {
   }
   smoothState.clear();
   if (!demoHands) {
-    handStatus.set({ on: false, phase: "off", error: "", handCount: 0 });
+    handStatus.set({ on: false, phase: "off", error: "", handCount: 0, cameraLabel: "" });
     emit({ hands: [], ts: performance.now(), active: false });
   }
 }
@@ -356,13 +447,13 @@ export function makeSyntheticHand(
 export function setDemoHands(hands: HandData[] | null) {
   demoHands = hands;
   if (hands && hands.length) {
-    handStatus.set({ on: true, phase: "active", error: "", handCount: hands.length });
+    handStatus.set({ on: true, phase: "active", error: "", handCount: hands.length, cameraLabel: "FaceTime HD Camera" });
     emit({ hands, ts: performance.now(), active: true });
     if (!rafId) rafId = requestAnimationFrame(tick);
   } else {
     cancelAnimationFrame(rafId);
     rafId = 0;
-    handStatus.set({ on: false, phase: "off", error: "", handCount: 0 });
+    handStatus.set({ on: false, phase: "off", error: "", handCount: 0, cameraLabel: "" });
     emit({ hands: [], ts: performance.now(), active: false });
   }
 }

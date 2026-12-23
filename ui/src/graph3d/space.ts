@@ -607,8 +607,9 @@ export class Space {
   }
 
   setHands(hands: HandData[]) {
+    const had = this.hands.length > 0;
     this.hands = hands;
-    if (hands.length > 0 || this.pullIdx >= 0 || this.returningNodes.size > 0) this.need();
+    if (hands.length > 0 || had || this.pullIdx >= 0 || this.returningNodes.size > 0) this.need();
   }
 
   private releasePulledNode() {
