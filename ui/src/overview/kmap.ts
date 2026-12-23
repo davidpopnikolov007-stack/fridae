@@ -202,10 +202,31 @@ export class KnowledgeMap {
     return { busyChats, totalSteps, synapses: this.g.notes.length, links: this.g.links.length, loadPct, activeLobe: this.activeLobe || this.cats[0] || "Cortex", recentPulse };
   }
 
-  wake() { if (!this.space) return; this.clock.last = 0; if (this.seen()) this.space.need(); else this.space.sleep(); }
+  wake() {
+    if (!this.space) return;
+    this.clock.last = 0;
+    if (this.seen()) {
+      this.space.need();
+    } else {
+      // Purely visual node relocations automatically reset whenever you leave the Brain tab
+      if (this.space.hasStashed()) {
+        this.space.resetStashedNodes();
+        this.pulled = -1;
+        this.hover = -1;
+        this.look();
+        for (const fn of this.pullListeners) { try { fn(-1, false, 0); } catch {} }
+      }
+      this.space.sleep();
+    }
+  }
   private step(now: number): number {
     const L = this.layout;
-    if (!L || L.asleep) { this.clock = { last: 0, acc: 0 }; if (L && !this.kept) { this.kept = true; keepRest(this.g.notes, L.pos); } if (!this.placed) this.clusters(); return 0; }
+    if (!L || L.asleep) {
+      this.clock = { last: 0, acc: 0 };
+      if (L && !this.kept && !this.space?.hasStashed()) { this.kept = true; keepRest(this.g.notes, L.pos); }
+      if (!this.placed) this.clusters();
+      return 0;
+    }
     this.kept = false; this.placed = false;
     return stepPaced(L, this.still, now, this.clock);
   }
@@ -280,7 +301,7 @@ export class KnowledgeMap {
     });
     if (changed) sp.sized();
   }
-  private sizeOf(i: number) { return Math.min(56, 9 + 3.4 * Math.sqrt(this.degree[i])) * (i === this.picked ? 1.9 : i === this.pulled ? 1.32 : 1) * (this.g.notes[i].kind === "skill" ? 1.2 : 1) * this.grown[this.catOf[i]]; }
+  private sizeOf(i: number) { return Math.min(56, 9 + 3.4 * Math.sqrt(this.degree[i])) * (i === this.picked ? 1.9 : i === this.pulled ? 1.32 : this.space?.isStashed(i) ? 1.24 : 1) * (this.g.notes[i].kind === "skill" ? 1.2 : 1) * this.grown[this.catOf[i]]; }
   private press(key: string) { const k = +key.slice(1); if (key[0] === "c") this.frameCat(k); else if (key[0] === "s") this.frameSec(k); }
   frameCat(c: number) { if (!this.placed) this.clusters(); this.space?.frameAt(this.catAt.subarray(c * 3, c * 3 + 3), this.catR[c] * 0.92); }
   frameSec(k: number) { if (!this.placed) this.clusters(); this.space?.frameAt(this.secAt.subarray(k * 3, k * 3 + 3), this.secR[k] * 0.95); }
@@ -310,19 +331,20 @@ export class KnowledgeMap {
     const dens = this.catSecs.map((list) => lit ? 1 : Math.min(1, Math.max(0.38, Math.sqrt(180 / Math.max(1, list.reduce((t, s) => t + this.secs[s].notes.length, 0))))));
     for (let i = 0; i < n; i++) {
       sp.col.set(cols[this.secOf[i]], i * 3);
-      const x = this.g.notes[i], on = i === this.picked, mine = learned(x), deg = this.degree[i];
+      const x = this.g.notes[i], on = i === this.picked, stashed = sp.isStashed(i), mine = learned(x), deg = this.degree[i];
       sp.size[i] = this.sizeOf(i); sp.shape[i] = x.kind === "skill" ? 1 : 0;
       const fade = (x.state === "stale" ? 0.5 : 1) * (this.learnedOnly && !mine ? 0.08 : 1);
-      sp.alpha[i] = on ? 1 : fade * (h < 0 || near.has(i) ? 1 : 0.18) * (lit ? 0.95 : 0.92 * (h >= 0 && near.has(i) ? 1 : dens[this.catOf[i]]));
-      sp.fx[i * 2] = !lit && (on || i === this.pulled || deg >= 5) ? (on || i === this.pulled ? 0.85 : Math.min(0.45, (deg - 3) * 0.08)) : 0;
-      sp.fx[i * 2 + 1] = on || i === this.pulled ? 1 : mine ? 0.65 * (x.state === "stale" ? 0.6 : 1) : 0;
+      sp.alpha[i] = on || stashed ? 1 : fade * (h < 0 || near.has(i) ? 1 : 0.18) * (lit ? 0.95 : 0.92 * (h >= 0 && near.has(i) ? 1 : dens[this.catOf[i]]));
+      sp.fx[i * 2] = !lit && (on || i === this.pulled || stashed || deg >= 5) ? (on || i === this.pulled ? 0.85 : stashed ? 0.55 : Math.min(0.45, (deg - 3) * 0.08)) : 0;
+      sp.fx[i * 2 + 1] = on || i === this.pulled || stashed ? 1 : mine ? 0.65 * (x.state === "stale" ? 0.6 : 1) : 0;
     }
     const ink = m.inkColor(), line = lit ? 0.13 : 0.12, p = this.picked, hc = h >= 0 ? cols[this.secOf[h]] : ink;
     this.g.links.forEach(([a, b], e) => {
       const mine = h >= 0 && (a === h || b === h);
-      const al = mine ? 0.85 : p >= 0 && (a === p || b === p) ? 0.5 : h >= 0 ? (this.strong[e] ? 0.03 : 0)
+      const stashedLink = sp.isStashed(a) || sp.isStashed(b);
+      const al = mine ? 0.85 : p >= 0 && (a === p || b === p) ? 0.5 : stashedLink ? 0.42 : h >= 0 ? (this.strong[e] ? 0.03 : 0)
         : !this.strong[e] ? 0 : !lit ? (this.catOf[a] === this.catOf[b] ? 0.28 * Math.max(0.55, dens[this.catOf[a]]) : 0.42) : this.secOf[a] === this.secOf[b] ? line : this.catOf[a] === this.catOf[b] ? line * 0.3 : 0;
-      const al2 = !mine && this.learnedOnly && !learned(this.g.notes[a]) && !learned(this.g.notes[b]) ? al * 0.1 : al;
+      const al2 = !mine && !stashedLink && this.learnedOnly && !learned(this.g.notes[a]) && !learned(this.g.notes[b]) ? al * 0.1 : al;
       for (let end = 0; end < 2; end++) {
         const c = mine ? hc : lit ? ink : cols[this.secOf[end ? b : a]], o = e * 8 + end * 4;
         sp.lcol[o] = c[0]; sp.lcol[o + 1] = c[1]; sp.lcol[o + 2] = c[2]; sp.lcol[o + 3] = al2;
@@ -334,6 +356,9 @@ export class KnowledgeMap {
       [...this.near[h]].sort((a, b) => this.degree[b] - this.degree[a]).slice(0, 14).forEach((i) => labels.push({ i, text: short(this.g.notes[i].title), cls: "near", rank: 3.9 }));
     }
     if (this.picked >= 0 && this.picked !== h) labels.push({ i: this.picked, text: short(this.g.notes[this.picked].title), cls: "sel", rank: 1 });
+    for (const si of sp.stashedIndices()) {
+      if (si !== h && si !== this.picked) labels.push({ i: si, text: short(this.g.notes[si].title), cls: "sel", rank: 1.2 });
+    }
     sp.setLabels(labels); sp.looked();
   }
 

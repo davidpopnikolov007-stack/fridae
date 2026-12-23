@@ -115,7 +115,7 @@ function PulledNodeCard({ pulled }: { pulled: PulledNodeInfo }) {
     <div class={"wk-node-card" + (pulled.active ? " pulling" : " fading") + (busy ? " decrypting" : "")} role="status" aria-live="polite">
       <div class="wk-node-cipher" aria-hidden="true">
         <span>{pulled.sig}</span>
-        <span class={"wk-node-state" + (busy ? " busy" : "")}>{busy ? "DECRYPTING…" : "DECRYPTED"}</span>
+        <span class={"wk-node-state" + (busy ? " busy" : "")}>{busy ? "DECRYPTING…" : pulled.active ? "DECRYPTED" : "STORED"}</span>
       </div>
       <div class="wk-node-head">
         <i class="wk-node-dot" style={{ background: pulled.color, boxShadow: `0 0 10px ${pulled.color}` }} />
@@ -247,6 +247,10 @@ export function HoloWorkshop({
   useEffect(() => {
     const off = map.onNodePull((nodeIdx, active) => {
       window.clearTimeout(releaseTimer.current);
+      if (nodeIdx < 0) {
+        setPulled(null);
+        return;
+      }
       if (!active) {
         setPulled((cur) => (cur ? { ...cur, active: false } : null));
         releaseTimer.current = window.setTimeout(() => setPulled(null), 3200);
@@ -299,7 +303,7 @@ export function HoloWorkshop({
     }
     if (hStat.phase === "active") {
       const camPrefix = hStat.cameraLabel ? `${hStat.cameraLabel} · ` : "";
-      setHint(idx < 0 ? `${camPrefix}Pinch brain to pull a node · Pinch side to swivel · Pinch both hands to zoom` : `${camPrefix}Pinch parts to assemble · Spread both hands to explode`);
+      setHint(idx < 0 ? `${camPrefix}Pinch a node to move & store anywhere · Pinch side to swivel · Pinch both to zoom` : `${camPrefix}Pinch parts to assemble · Spread both hands to explode`);
       const t = window.setTimeout(() => setHint(""), 4600);
       return () => window.clearTimeout(t);
     }

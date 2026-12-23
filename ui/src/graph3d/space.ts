@@ -172,7 +172,7 @@ export class Space {
   private pullHit = new Vector3();
   private pullWorld = new Vector3();
   private pullCamDir = new Vector3();
-  private returningNodes = new Map<number, [number, number, number]>();
+  private stashedRest = new Map<number, [number, number, number]>();
 
   constructor(host: HTMLElement, hooks: Hooks) {
     this.host = host; this.hooks = hooks;
@@ -388,7 +388,8 @@ export class Space {
   setNodes(pos: any, n: number) {
     this.n = n; this.pos = pos;
     this.pullIdx = -1;
-    this.returningNodes.clear();
+    this.pullHandIdx = -1;
+    this.stashedRest.clear();
     if (this.col.length !== n * 3) { this.col = new Float32Array(n * 3); this.size = new Float32Array(n).fill(4); this.alpha = new Float32Array(n).fill(1); this.fx = new Float32Array(n * 2); this.shape = new Float32Array(n); }
     if (this.seed.length !== n) { this.seed = new Float32Array(n); for (let i = 0; i < n; i++) { const x = Math.sin(i * 12.9898 + 4.1414) * 43758.5453; this.seed[i] = x - Math.floor(x); } }
     setAttrs(this.pgeo, [["position", pos, 3], ["color", this.col, 3], ["size", this.size, 1], ["alpha", this.alpha, 1], ["fx", this.fx, 2], ["shape", this.shape, 1], ["seed", this.seed, 1]]);
@@ -609,13 +610,43 @@ export class Space {
   setHands(hands: HandData[]) {
     const had = this.hands.length > 0;
     this.hands = hands;
-    if (hands.length > 0 || had || this.pullIdx >= 0 || this.returningNodes.size > 0) this.need();
+    if (hands.length > 0 || had || this.pullIdx >= 0) this.need();
+  }
+
+  hasStashed(): boolean { return this.stashedRest.size > 0; }
+  isStashed(i: number): boolean { return this.stashedRest.has(i); }
+  stashedIndices(): number[] { return Array.from(this.stashedRest.keys()); }
+
+  /* Reset all purely visual hand-moved nodes back to their exact original brain positions. */
+  resetStashedNodes() {
+    if (!this.stashedRest.size && this.pullIdx < 0) return;
+    for (const [idx, rest] of this.stashedRest) {
+      if (idx >= 0 && idx < this.n) {
+        this.pos[idx * 3] = rest[0];
+        this.pos[idx * 3 + 1] = rest[1];
+        this.pos[idx * 3 + 2] = rest[2];
+      }
+    }
+    this.stashedRest.clear();
+    this.pullIdx = -1;
+    this.pullHandIdx = -1;
+    this.handMode = "none";
+    this.moved();
   }
 
   private releasePulledNode() {
     if (this.pullIdx < 0) return;
     const idx = this.pullIdx;
-    this.returningNodes.set(idx, [this.pullRest.x, this.pullRest.y, this.pullRest.z]);
+    // Leave the node visually parked wherever the user placed it; if placed right back near home, snap cleanly home
+    const rest = this.stashedRest.get(idx);
+    if (rest && idx >= 0 && idx < this.n) {
+      const o = idx * 3;
+      if (Math.hypot(this.pos[o] - rest[0], this.pos[o + 1] - rest[1], this.pos[o + 2] - rest[2]) < 14) {
+        this.pos[o] = rest[0]; this.pos[o + 1] = rest[1]; this.pos[o + 2] = rest[2];
+        this.stashedRest.delete(idx);
+        this.moved();
+      }
+    }
     this.pullIdx = -1;
     this.pullHandIdx = -1;
     this.hooks.pull?.(idx, false, 0);
@@ -738,38 +769,39 @@ export class Space {
 
     if (this.handMode === "none" || this.handMode === "zoom") {
       const { onBrain, radiusPx } = this.isOnBrain(px, py);
-      const directHit = this.hitNear(px, py, 44);
-      const hit = onBrain ? this.hitNear(px, py, Math.max(96, radiusPx * 1.45)) : directHit;
+      // Generous directHit allows re-grabbing any node parked outside the brain!
+      const directHit = this.hitNear(px, py, 58);
+      const hit = directHit >= 0 ? directHit : onBrain ? this.hitNear(px, py, Math.max(96, radiusPx * 1.45)) : -1;
       if ((onBrain || directHit >= 0) && hit >= 0) {
         this.handMode = "pull";
         this.pullIdx = hit;
         this.pullHandIdx = hIdx;
-        const savedRest = this.returningNodes.get(hit);
-        if (savedRest) {
-          this.pullRest.set(savedRest[0], savedRest[1], savedRest[2]);
-          this.returningNodes.delete(hit);
-        } else {
-          this.pullRest.set(this.pos[hit * 3], this.pos[hit * 3 + 1], this.pos[hit * 3 + 2]);
+        if (!this.stashedRest.has(hit)) {
+          this.stashedRest.set(hit, [this.pos[hit * 3], this.pos[hit * 3 + 1], this.pos[hit * 3 + 2]]);
         }
+        const orig = this.stashedRest.get(hit)!;
+        this.pullRest.set(orig[0], orig[1], orig[2]);
+        // Build drag plane through the node's CURRENT position so re-grabbing parked nodes has zero jump
+        const curPos = new Vector3(this.pos[hit * 3], this.pos[hit * 3 + 1], this.pos[hit * 3 + 2]);
         this.camera.getWorldDirection(this.pullCamDir);
-        this.pullPlane.setFromNormalAndCoplanarPoint(this.pullCamDir.clone().negate(), this.pullRest);
+        this.pullPlane.setFromNormalAndCoplanarPoint(this.pullCamDir.clone().negate(), curPos);
         this.ndc.set(nx, ny);
         this.ray.setFromCamera(this.ndc, this.camera);
         if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
           this.pullOffset.set(
-            this.pos[hit * 3] - this.pullHit.x,
-            this.pos[hit * 3 + 1] - this.pullHit.y,
-            this.pos[hit * 3 + 2] - this.pullHit.z,
+            curPos.x - this.pullHit.x,
+            curPos.y - this.pullHit.y,
+            curPos.z - this.pullHit.z,
           );
         } else {
           this.pullOffset.set(0, 0, 0);
         }
         this.handHover = hit;
         if (this.hovered !== hit) { this.hovered = hit; this.hooks.hover(hit); }
-        this.fireCascade([this.pullRest.x, this.pullRest.y, this.pullRest.z], 1.25);
+        this.fireCascade([curPos.x, curPos.y, curPos.z], 1.25);
         this.hooks.pull?.(hit, true, 0);
       } else {
-        // Pinched on the side of the screen (outside the brain) -> lock into swivel mode
+        // Pinched on the side of the screen (outside the brain & not on a parked node) -> lock into swivel mode
         this.handMode = "swivel";
         this.handPrev.x = h.pinchPoint[0];
         this.handPrev.y = h.pinchPoint[1];
@@ -784,22 +816,22 @@ export class Space {
       this.ray.setFromCamera(this.ndc, this.camera);
       if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
         const desired = this.pullHit.add(this.pullOffset);
-        const delta = desired.sub(this.pullRest);
-        const maxPull = Math.max(85, (this.brainScale || 160) * 0.78);
-        const dist = delta.length();
-        const stretched = dist > 1e-4 ? maxPull * Math.tanh(dist / maxPull) : 0;
-        if (dist > 1e-4) delta.multiplyScalar(stretched / dist);
-        this.camera.getWorldDirection(this.pullCamDir);
-        const tx = this.pullRest.x + delta.x - this.pullCamDir.x * stretched * 0.28;
-        const ty = this.pullRest.y + delta.y - this.pullCamDir.y * stretched * 0.28;
-        const tz = this.pullRest.z + delta.z - this.pullCamDir.z * stretched * 0.28;
-        const k = 1 - Math.exp(-sec * 18);
+        // Allow free 3D visual placement anywhere around/outside the brain with a generous outer safety bound
+        const fromCenter = desired.clone().sub(this.brainCenter);
+        const maxDist = Math.max(540, (this.brainScale || 160) * 3.8);
+        const dist = fromCenter.length();
+        if (dist > maxDist) {
+          fromCenter.multiplyScalar(maxDist / dist);
+          desired.copy(this.brainCenter).add(fromCenter);
+        }
+        const k = 1 - Math.exp(-sec * 20);
         const o = this.pullIdx * 3;
-        this.pos[o] += (tx - this.pos[o]) * k;
-        this.pos[o + 1] += (ty - this.pos[o + 1]) * k;
-        this.pos[o + 2] += (tz - this.pos[o + 2]) * k;
+        this.pos[o] += (desired.x - this.pos[o]) * k;
+        this.pos[o + 1] += (desired.y - this.pos[o + 1]) * k;
+        this.pos[o + 2] += (desired.z - this.pos[o + 2]) * k;
         this.moved();
-        this.hooks.pull?.(this.pullIdx, true, Math.min(1, stretched / maxPull));
+        const pullDist = Math.hypot(this.pos[o] - this.pullRest.x, this.pos[o + 1] - this.pullRest.y, this.pos[o + 2] - this.pullRest.z);
+        this.hooks.pull?.(this.pullIdx, true, Math.min(1, pullDist / Math.max(120, this.brainScale || 160)));
       }
       return;
     }
@@ -823,27 +855,6 @@ export class Space {
       this.handPrev.y = h.pinchPoint[1];
       this.handPrev.hadPos = true;
     }
-  }
-
-  private stepPullReturns(dt: number): boolean {
-    if (!this.returningNodes.size) return false;
-    const sec = Math.min(0.05, Math.max(0.001, dt / 1000));
-    const k = 1 - Math.exp(-sec * 11);
-    let any = false;
-    for (const [idx, rest] of this.returningNodes) {
-      if (idx < 0 || idx >= this.n) { this.returningNodes.delete(idx); continue; }
-      const o = idx * 3;
-      const dx = rest[0] - this.pos[o], dy = rest[1] - this.pos[o + 1], dz = rest[2] - this.pos[o + 2];
-      if (Math.hypot(dx, dy, dz) < 0.25) {
-        this.pos[o] = rest[0]; this.pos[o + 1] = rest[1]; this.pos[o + 2] = rest[2];
-        this.returningNodes.delete(idx);
-      } else {
-        this.pos[o] += dx * k; this.pos[o + 1] += dy * k; this.pos[o + 2] += dz * k;
-      }
-      any = true;
-    }
-    if (any) this.moved();
-    return any;
   }
 
   distFor(r: number) {
@@ -930,11 +941,10 @@ export class Space {
     }
     const zooming = this.zoom(dt, still), easing = this.follow(dt) || this.slide(dt);
     this.applyHandGestures(dt);
-    const springing = this.stepPullReturns(dt);
     this.controls.dampingFactor = still ? this.baseDamping : 1 - Math.pow(1 - this.baseDamping, (dt || 16.667) / 16.667);
     const turning = this.controls.update();
     const pulsing = !still && (!light() || this.hooks.pulsing());
-    const busy = moving || flying || easing || turning || zooming || springing || this.hands.length > 0 || this.pullIdx >= 0;
+    const busy = moving || flying || easing || turning || zooming || this.hands.length > 0 || this.pullIdx >= 0;
     this.draw(now, dt, busy || asked || !pulsing || now - this.placed > 250);
     if (busy || pulsing) this.ask();
   }
