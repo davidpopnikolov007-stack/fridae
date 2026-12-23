@@ -57,6 +57,7 @@ def bundle(watch=False):
            "--define:__FRIDAE_UI_VERSION__=" + json.dumps(ui_version),
            # the Mermaid renderer for diagrams in replies: its own chunk, fetched with the first diagram (chat/diagram.ts)
            "--alias:pele=" + os.path.join(UI, "vendor", "pele", "pele.js"),
+           "--alias:mediapipe=" + os.path.join(UI, "vendor", "mediapipe", "vision_bundle.mjs"),
            "--minify", "--target=es2020", "--legal-comments=none",
            "--outdir=" + UI, "--entry-names=app", "--chunk-names=chunks/[name]-[hash]"]
     # the 3D views: Three.js's add-ons import it as "three", which is the vendored copy
@@ -77,6 +78,11 @@ def bundle(watch=False):
             if subprocess.run(one + tail, cwd=KIT).returncode:
                 sys.exit("The front end did not bundle (ui/src): see the errors above")
         chunks = []
+        mp_dir = os.path.join(UI, "vendor", "mediapipe")
+        if os.path.isdir(mp_dir):
+            for fname in sorted(os.listdir(mp_dir)):
+                if fname.startswith("mp-"):
+                    shutil.copyfile(os.path.join(mp_dir, fname), os.path.join(CHUNKS_DIR, fname))
         if os.path.isdir(CHUNKS_DIR):
             for fname in sorted(os.listdir(CHUNKS_DIR)):
                 if fname.endswith(".css"):

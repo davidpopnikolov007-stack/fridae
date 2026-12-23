@@ -11,7 +11,9 @@ import {
 } from "three";
 import { OrbitControls } from "../../vendor/three/addons/OrbitControls.js";
 import { BAKED_HOLO_MODELS, HOLO_VERTEX_SCALE, type BakedModel, type BakedPart } from "./holoMeshes";
+import { HoloHands3D } from "./holoHands";
 import { glowTexture, prng, ringTexture } from "./look";
+import type { HandData } from "../stark/handTracker";
 
 const HOLO_VERT = `
 varying vec3 vNorm, vViewDir, vWorldPos;
@@ -155,6 +157,18 @@ export class HoloStage3D {
   private hitPt = new Vector3();
   private dragIdx = -1;
   private hoverIdx = -1;
+  private hands3d: HoloHands3D;
+  private hands: HandData[] = [];
+  private handDragIdx = -1;
+  private handDragOwner = -1;
+  private handLostAt = 0;
+  private handDragPlane = new Plane();
+  private handDragOffset = new Vector3();
+  private prevHand: { x: number; y: number; roll: number } | null = null;
+  private dualActive = false;
+  private prevDualMidX = 0;
+  private spinVelY = 0;
+  private grabWorld = new Vector3();
   private autoBuild = false;
   private activated = false;
   private visorOpen = 0;
@@ -196,6 +210,7 @@ export class HoloStage3D {
     });
 
     this.scene.add(this.baseGroup, this.root);
+    this.hands3d = new HoloHands3D(this.scene);
     this.buildProjectorBase();
     this.bindEvents();
     this.resize();
@@ -263,6 +278,8 @@ export class HoloStage3D {
     }
     this.parts = [];
     this.dragIdx = -1;
+    this.handDragIdx = -1;
+    this.handDragOwner = -1;
     this.hoverIdx = -1;
     this.autoBuild = false;
     this.activated = false;
@@ -333,6 +350,10 @@ export class HoloStage3D {
     }
 
     this.cb.onStatus([], `DRAG ${def.parts.length} SCULPTED 3D PARTS INTO SOCKETS`);
+  }
+
+  setHands(hands: HandData[]) {
+    this.hands = hands;
   }
 
   explode() {
@@ -411,6 +432,148 @@ export class HoloStage3D {
   private pickPart(ev: PointerEvent): number {
     const r = this.canvas.getBoundingClientRect();
     return this.pickPartByNdc(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1, false);
+  }
+
+  private applyHandGestures(dt: number) {
+    const hands = this.hands;
+    const now = performance.now();
+    if (!hands.length) {
+      // 220ms drop-grace so a single dropped camera frame doesn't drop a grabbed 3D part
+      if (!this.handLostAt) this.handLostAt = now;
+      if (now - this.handLostAt > 220) {
+        if (this.handDragIdx >= 0) { this.handDragIdx = -1; this.handDragOwner = -1; }
+        this.prevHand = null;
+        this.dualActive = false;
+      }
+      return;
+    }
+    this.handLostAt = 0;
+
+    // Two hands: spread apart to explode continuously, bring together to magnetic-assemble, shift to orbit
+    if (hands.length >= 2) {
+      if (this.handDragIdx >= 0) { this.handDragIdx = -1; this.handDragOwner = -1; }
+      this.prevHand = null;
+      const h0 = hands[0], h1 = hands[1];
+      const dist = Math.hypot(h1.palmCenter[0] - h0.palmCenter[0], h1.palmCenter[1] - h0.palmCenter[1]);
+      const midX = (h0.palmCenter[0] + h1.palmCenter[0]) * 0.5;
+      if (!this.dualActive) {
+        this.dualActive = true;
+        this.prevDualMidX = midX;
+      } else {
+        const dx = midX - this.prevDualMidX;
+        this.prevDualMidX = midX;
+        this.root.rotation.y += dx * 3.8;
+      }
+
+      if (dist > 0.34) {
+        this.autoBuild = false;
+        this.activated = false;
+        this.visorTarget = 0;
+        const spread = Math.max(0, Math.min(1.38, (dist - 0.24) / 0.36));
+        const targetPos = new Vector3();
+        let unlockedAny = false;
+        for (const p of this.parts) {
+          if (p.locked) {
+            p.locked = false;
+            p.holoMat.uniforms.uLocked.value = 0;
+            p.tether.visible = true;
+            p.socket.visible = true;
+            p.group.rotation.set(0, 0, 0);
+            unlockedAny = true;
+          }
+          targetPos.lerpVectors(p.home, p.exploded, spread);
+          p.group.position.lerp(targetPos, 1 - Math.exp(-dt * 9.5));
+        }
+        if (unlockedAny) {
+          this.cb.onStatus([], `${this.model?.code || "MODEL"} EXPANDED`);
+        }
+      } else if (dist < 0.22 && !this.autoBuild && this.parts.some((p) => !p.locked)) {
+        this.assemble();
+      }
+      return;
+    }
+
+    // Single hand: pinch to grab/drag/snap parts (or orbit empty air), open palm/wrist twist to spin
+    this.dualActive = false;
+    const h = hands[0];
+    const nx = h.pinchPoint[0] * 2 - 1;
+    const ny = -(h.pinchPoint[1] * 2 - 1);
+
+    if (h.pinching) {
+      if (this.handDragIdx < 0) {
+        const hit = this.pickPartByNdc(nx, ny, true);
+        if (hit >= 0) {
+          this.handDragIdx = hit;
+          this.handDragOwner = 0;
+          this.autoBuild = false;
+          const p = this.parts[hit];
+          if (p.locked) {
+            p.locked = false;
+            this.activated = false;
+            this.visorTarget = 0;
+            p.group.rotation.set(0, 0, 0);
+            p.holoMat.uniforms.uLocked.value = 0;
+            p.tether.visible = true;
+            p.socket.visible = true;
+            this.cb.onStatus(this.parts.filter((x) => x.locked).map((x) => x.def.id), `DETACHED ${p.def.name.toUpperCase()}`);
+          }
+          const camDir = new Vector3();
+          this.camera.getWorldDirection(camDir);
+          this.root.updateMatrixWorld();
+          const worldCenter = p.group.position.clone().add(p.centroid).applyMatrix4(this.root.matrixWorld);
+          this.handDragPlane.setFromNormalAndCoplanarPoint(camDir.negate(), worldCenter);
+          this.ndc.set(nx, ny);
+          this.ray.setFromCamera(this.ndc, this.camera);
+          if (this.ray.ray.intersectPlane(this.handDragPlane, this.hitPt)) {
+            const localHit = this.root.worldToLocal(this.hitPt.clone());
+            this.handDragOffset.copy(p.group.position).sub(localHit);
+          } else {
+            this.handDragOffset.set(0, 0, 0);
+          }
+          this.cb.onGrab();
+        } else if (this.prevHand) {
+          // Pinch empty air to directly grab & rotate the hologram space
+          const dx = h.palmCenter[0] - this.prevHand.x;
+          const dy = h.palmCenter[1] - this.prevHand.y;
+          this.root.rotation.y += dx * 5.2;
+          this.spinVelY = Math.max(-5, Math.min(5, dx * 24));
+          this.camera.position.y = Math.max(-0.8, Math.min(2.8, this.camera.position.y + dy * 3.4));
+        }
+      } else {
+        // Actively dragging grabbed part through 3D space
+        this.ndc.set(nx, ny);
+        this.ray.setFromCamera(this.ndc, this.camera);
+        if (this.ray.ray.intersectPlane(this.handDragPlane, this.hitPt)) {
+          const p = this.parts[this.handDragIdx];
+          const localTarget = this.root.worldToLocal(this.hitPt.clone()).add(this.handDragOffset);
+          p.group.position.lerp(localTarget, 1 - Math.exp(-dt * 18));
+          if (p.group.position.distanceTo(p.home) < 0.36) {
+            this.lockPart(p);
+            this.handDragIdx = -1;
+            this.handDragOwner = -1;
+          }
+        }
+      }
+    } else {
+      if (this.handDragIdx >= 0) {
+        this.handDragIdx = -1;
+        this.handDragOwner = -1;
+      }
+      // Highlight nearest hoverable part under open index/pinch point
+      const hHit = this.pickPartByNdc(nx, ny, true);
+      if (this.dragIdx < 0) this.hoverIdx = hHit;
+      // Open-hand sweep / wrist twist spins the 3D hologram smoothly
+      if (this.prevHand) {
+        const dx = h.palmCenter[0] - this.prevHand.x;
+        let dRoll = h.rollAngle - this.prevHand.roll;
+        if (dRoll > Math.PI) dRoll -= Math.PI * 2;
+        if (dRoll < -Math.PI) dRoll += Math.PI * 2;
+        if (Math.abs(dx) > 0.0055 || Math.abs(dRoll) > 0.025) {
+          this.spinVelY = Math.max(-4.2, Math.min(4.2, this.spinVelY * 0.72 + dx * 18 + dRoll * 1.4));
+        }
+      }
+    }
+    this.prevHand = { x: h.palmCenter[0], y: h.palmCenter[1], roll: h.rollAngle };
   }
 
   private bindEvents() {
@@ -533,7 +696,12 @@ export class HoloStage3D {
     this.coneMat.uniforms.uTime.value = t;
     this.sparkMat.uniforms.uTime.value = t;
 
-    if (this.dragIdx < 0 && !this.controls._isDragging) {
+    this.applyHandGestures(dt);
+
+    if (Math.abs(this.spinVelY) > 0.002) {
+      this.root.rotation.y += this.spinVelY * dt;
+      this.spinVelY *= Math.exp(-dt * 4.8);
+    } else if (this.dragIdx < 0 && this.handDragIdx < 0 && !this.controls._isDragging && !this.hands.length) {
       this.root.rotation.y += dt * 0.18;
     }
 
@@ -596,7 +764,7 @@ export class HoloStage3D {
     // Update shader uniforms, laser tethers, sockets & lock-in shockwaves
     for (let i = 0; i < this.parts.length; i++) {
       const p = this.parts[i];
-      const targetHover = i === this.dragIdx || i === this.hoverIdx ? 1 : 0;
+      const targetHover = i === this.dragIdx || i === this.handDragIdx || i === this.hoverIdx ? 1 : 0;
       p.hover += (targetHover - p.hover) * Math.min(1, dt * 14);
       if (p.flash > 0) p.flash = Math.max(0, p.flash - dt * 1.6);
 
@@ -627,8 +795,8 @@ export class HoloStage3D {
     }
 
     // Whisper-clean borderless label only on the hovered/dragged part
-    const focusIdx = this.dragIdx >= 0 ? this.dragIdx : this.hoverIdx;
-    if (focusIdx >= 0 && this.parts[focusIdx] && (!this.parts[focusIdx].locked || this.dragIdx >= 0)) {
+    const focusIdx = this.dragIdx >= 0 ? this.dragIdx : this.handDragIdx >= 0 ? this.handDragIdx : this.hoverIdx;
+    if (focusIdx >= 0 && this.parts[focusIdx] && (!this.parts[focusIdx].locked || this.dragIdx >= 0 || this.handDragIdx >= 0)) {
       const p = this.parts[focusIdx];
       const wp = p.group.position.clone().add(p.centroid).applyMatrix4(this.root.matrixWorld).project(this.camera);
       const sx = (wp.x * 0.5 + 0.5) * this.host.clientWidth;
@@ -641,6 +809,13 @@ export class HoloStage3D {
     }
 
     this.controls.update();
+    let grabPt: Vector3 | null = null;
+    if (this.handDragIdx >= 0 && this.parts[this.handDragIdx]) {
+      const p = this.parts[this.handDragIdx];
+      this.root.updateMatrixWorld();
+      grabPt = this.grabWorld.copy(p.group.position).add(p.centroid).applyMatrix4(this.root.matrixWorld);
+    }
+    this.hands3d.update(this.camera, this.hands, t, dt, this.host.clientHeight, grabPt, this.handDragOwner);
     this.renderer.render(this.scene, this.camera);
 
     if (now - this.lastReport > 220) {
@@ -658,6 +833,7 @@ export class HoloStage3D {
     this.off.forEach((f) => f());
     this.off = [];
     this.clearModel();
+    this.hands3d.dispose();
     this.controls.dispose();
     this.coneMat.dispose();
     this.sparkMat.dispose();

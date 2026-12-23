@@ -288,7 +288,7 @@ export function Knowledge() {
       {words && <p class={state === "error" ? "kn-state coffee-inline" : "kn-state"}>{words}{state === "error" && <> <button class="linkish" onClick={() => again.current()}>Try again</button></>}</p>}
       {map && <LearnedChip map={map} />}
       {map && <BrainHud map={map} hideRight={open >= 0} />}
-      {map && <HoloWorkshop map={map} hideRight={open >= 0} />}
+      {map && <HoloWorkshop map={map} hideRight={open >= 0} machine={machine} />}
       {map && open >= 0 && <Panel map={map} i={open} go={setOpen} close={() => setOpen(-1)} reload={() => again.current()} machine={machine} />}
     </div>
   );

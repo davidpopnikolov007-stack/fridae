@@ -20,8 +20,8 @@ A fork of [aprilfridae/fridae](https://github.com/aprilfridae/fridae) (clean-roo
 ## What's in this UI update
 
 - **Minimalist Frameless Interface** — Consolidated floating glass capsule controls, reduced HUD clutter, and Fullscreen Lab Mode (`⌘⇧F`).
-- **3D Neural Cortex** — Interactive Three.js 3D Knowledge Map with live cortical firing waves and smooth orbit controls.
-- **3D Holographic Workshop** — 10 sculpted 3D holographic assemblies with exploded views, drag-and-snap part sockets, and Fresnel/scanline WebGL shaders.
+- **3D Neural Cortex** — Interactive Three.js 3D Knowledge Map with live cortical firing waves, smooth orbit controls, and opt-in lightweight CPU hand tracking to pinch-pull brain nodes and inspect a one-sentence summary of each node.
+- **3D Holographic Workshop** — 10 sculpted 3D holographic assemblies with exploded views, drag-and-snap part sockets, opt-in hand gestures, and Fresnel/scanline WebGL shaders.
 - **Tactical Command Palette & Micro-SFX** — Upgraded `⌘K` palette styling with subtle Web Audio UI feedback.
 
 ## Build the UI

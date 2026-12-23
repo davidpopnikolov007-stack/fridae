@@ -55,14 +55,20 @@ export class KnowledgeMap {
   cats: string[] = []; catOf: Int32Array; secOf: Int32Array; secs: Sec[] = []; catSecs: number[][] = [];
   catAt = new Float64Array(0); catR = new Float64Array(0); secAt = new Float64Array(0); secR = new Float64Array(0);
   catTight = new Float64Array(0); grow = new Float64Array(0); grown = new Float64Array(0);
-  hover = -1; picked = -1; still = false; learnedOnly = false; learnedCount = 0;
+  hover = -1; picked = -1; pulled = -1; still = false; learnedOnly = false; learnedCount = 0;
   near: number[][] = []; strong: Uint8Array;
   private placed = false; private planned: number[] = []; private kept = false; private disposed = false;
   private clock = { last: 0, acc: 0 }; private off: (() => void)[] = [];
   private pulseTimer = 0; private lastSteps = 0; private pulseCycle = 0;
+  private pullListeners = new Set<(i: number, active: boolean, strength: number) => void>();
   lastPulseAt = 0; activeLobe = "";
   onPick: (i: number) => void; onHover: (i: number) => void;
   get groups() { return this.cats; }
+
+  onNodePull(fn: (i: number, active: boolean, strength: number) => void): () => void {
+    this.pullListeners.add(fn);
+    return () => { this.pullListeners.delete(fn); };
+  }
 
   constructor(host: HTMLElement, g: Graph, onPick: (i: number) => void, onHover: (i: number) => void) {
     this.host = host; this.g = g; this.onPick = onPick; this.onHover = onHover;
@@ -133,6 +139,11 @@ export class KnowledgeMap {
       this.space = new m.Space(this.host, {
         seen: this.seen, still: () => this.still, density: sharp, step: (now: number) => this.step(now),
         pulsing: () => false, pick: (i) => this.onPick(i), hover: (i) => { this.hover = i; this.look(); this.onHover(i); },
+        pull: (i, active, strength) => {
+          const next = active ? i : -1;
+          if (this.pulled !== next) { this.pulled = next; this.look(); }
+          for (const fn of this.pullListeners) { try { fn(i, active, strength); } catch {} }
+        },
         labels: () => this.names(), label: (key) => this.press(key),
       });
     } catch { return false; }
@@ -269,7 +280,7 @@ export class KnowledgeMap {
     });
     if (changed) sp.sized();
   }
-  private sizeOf(i: number) { return Math.min(56, 9 + 3.4 * Math.sqrt(this.degree[i])) * (i === this.picked ? 1.9 : 1) * (this.g.notes[i].kind === "skill" ? 1.2 : 1) * this.grown[this.catOf[i]]; }
+  private sizeOf(i: number) { return Math.min(56, 9 + 3.4 * Math.sqrt(this.degree[i])) * (i === this.picked ? 1.9 : i === this.pulled ? 1.32 : 1) * (this.g.notes[i].kind === "skill" ? 1.2 : 1) * this.grown[this.catOf[i]]; }
   private press(key: string) { const k = +key.slice(1); if (key[0] === "c") this.frameCat(k); else if (key[0] === "s") this.frameSec(k); }
   frameCat(c: number) { if (!this.placed) this.clusters(); this.space?.frameAt(this.catAt.subarray(c * 3, c * 3 + 3), this.catR[c] * 0.92); }
   frameSec(k: number) { if (!this.placed) this.clusters(); this.space?.frameAt(this.secAt.subarray(k * 3, k * 3 + 3), this.secR[k] * 0.95); }
@@ -285,7 +296,7 @@ export class KnowledgeMap {
 
   look() {
     const sp = this.space, m = this.m; if (!sp || !m) return;
-    const n = this.g.notes.length, lit = m.light(), h = this.hover, near = new Set<number>(h >= 0 ? [h, ...this.near[h]] : []);
+    const n = this.g.notes.length, lit = m.light(), h = this.pulled >= 0 ? this.pulled : this.hover, near = new Set<number>(h >= 0 ? [h, ...this.near[h]] : []);
     const accent = m.accentColor();
     const catNeb = this.cats.map((_, c) => lit ? accent : m.paletteFor(c).nebula);
     const catAcc = this.cats.map((_, c) => lit ? accent : m.paletteFor(c).accent);
@@ -303,8 +314,8 @@ export class KnowledgeMap {
       sp.size[i] = this.sizeOf(i); sp.shape[i] = x.kind === "skill" ? 1 : 0;
       const fade = (x.state === "stale" ? 0.5 : 1) * (this.learnedOnly && !mine ? 0.08 : 1);
       sp.alpha[i] = on ? 1 : fade * (h < 0 || near.has(i) ? 1 : 0.18) * (lit ? 0.95 : 0.92 * (h >= 0 && near.has(i) ? 1 : dens[this.catOf[i]]));
-      sp.fx[i * 2] = !lit && (on || deg >= 5) ? (on ? 0.7 : Math.min(0.45, (deg - 3) * 0.08)) : 0;
-      sp.fx[i * 2 + 1] = on ? 1 : mine ? 0.65 * (x.state === "stale" ? 0.6 : 1) : 0;
+      sp.fx[i * 2] = !lit && (on || i === this.pulled || deg >= 5) ? (on || i === this.pulled ? 0.85 : Math.min(0.45, (deg - 3) * 0.08)) : 0;
+      sp.fx[i * 2 + 1] = on || i === this.pulled ? 1 : mine ? 0.65 * (x.state === "stale" ? 0.6 : 1) : 0;
     }
     const ink = m.inkColor(), line = lit ? 0.13 : 0.12, p = this.picked, hc = h >= 0 ? cols[this.secOf[h]] : ink;
     this.g.links.forEach(([a, b], e) => {

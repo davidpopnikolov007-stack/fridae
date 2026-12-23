@@ -2,15 +2,18 @@
 import {
   AdditiveBlending, BufferAttribute, BufferGeometry, Color, DoubleSide, DynamicDrawUsage,
   Euler, LineSegments, Matrix4, Mesh, MeshBasicMaterial, NormalBlending, PerspectiveCamera,
-  PlaneGeometry, Points, Scene, ShaderMaterial, Sprite, SpriteMaterial, Texture, Vector3, WebGLRenderer,
+  Plane, PlaneGeometry, Points, Raycaster, Scene, ShaderMaterial, Sprite, SpriteMaterial, Texture, Vector2, Vector3, WebGLRenderer,
 } from "three";
 import { OrbitControls } from "../../vendor/three/addons/OrbitControls.js";
 import { buildBrainShell } from "./brain";
+import { HoloHands3D } from "./holoHands";
 import { cloudTexture, glowTexture, light, nebulaSwirlTexture, prng, ringTexture, type RGB } from "./look";
+import type { HandData } from "../stark/handTracker";
 
 export type Hooks = {
   seen(): boolean; still(): boolean; density(): number; step(now: number): number;
   pulsing(): boolean; pick(i: number): void; hover(i: number): void;
+  pull?(i: number, active: boolean, strength: number): void;
   labels?(): Label[]; label?(key: string): void;
 };
 export type Label = { i: number; text: string; cls: string; rank: number; p?: ArrayLike<number>; pr?: number; o?: number; key?: string; title?: string; color?: string; sub?: string };
@@ -153,6 +156,21 @@ export class Space {
   raf = 0; private asked = false; private zoomGoal = 0; private then = 0; frames = 0; drawn = 0; private placed = 0;
   private down: null | { x: number; y: number; moved: boolean } = null; hovered = -1;
   private off: (() => void)[] = []; private v = new Vector3();
+  private hands3d: HoloHands3D;
+  private hands: HandData[] = [];
+  private handPrev = { x: 0, y: 0, hadPos: false, hadDual: false, dualDist: 0, dualMidX: 0 };
+  private handLostAt = 0;
+  private handHover = -1;
+  private ray = new Raycaster();
+  private ndc = new Vector2();
+  private pullIdx = -1;
+  private pullRest = new Vector3();
+  private pullPlane = new Plane();
+  private pullOffset = new Vector3();
+  private pullHit = new Vector3();
+  private pullWorld = new Vector3();
+  private pullCamDir = new Vector3();
+  private returningNodes = new Map<number, [number, number, number]>();
 
   constructor(host: HTMLElement, hooks: Hooks) {
     this.host = host; this.hooks = hooks;
@@ -180,6 +198,7 @@ export class Space {
     for (const o of [this.points, this.lines, this.stars, this.dust]) o.frustumCulled = false;
     this.stars.renderOrder = -1.5; this.dust.renderOrder = -0.3; this.lines.renderOrder = 0; this.points.renderOrder = 1;
     this.scene.add(this.stars, this.dust, this.lines, this.points);
+    this.hands3d = new HoloHands3D(this.scene);
     this.makeStars(); this.makeDust(); this.makeBackdrop(); this.theme();
     const c: any = this.controls = new OrbitControls(this.camera, this.canvas);
     Object.assign(c, { enableDamping: !hooks.still(), enableZoom: false, dampingFactor: 0.12, rotateSpeed: 0.7, zoomSpeed: 0.9, minDistance: 4, maxDistance: 30000 });
@@ -366,6 +385,8 @@ export class Space {
 
   setNodes(pos: any, n: number) {
     this.n = n; this.pos = pos;
+    this.pullIdx = -1;
+    this.returningNodes.clear();
     if (this.col.length !== n * 3) { this.col = new Float32Array(n * 3); this.size = new Float32Array(n).fill(4); this.alpha = new Float32Array(n).fill(1); this.fx = new Float32Array(n * 2); this.shape = new Float32Array(n); }
     if (this.seed.length !== n) { this.seed = new Float32Array(n); for (let i = 0; i < n; i++) { const x = Math.sin(i * 12.9898 + 4.1414) * 43758.5453; this.seed[i] = x - Math.floor(x); } }
     setAttrs(this.pgeo, [["position", pos, 3], ["color", this.col, 3], ["size", this.size, 1], ["alpha", this.alpha, 1], ["fx", this.fx, 2], ["shape", this.shape, 1], ["seed", this.seed, 1]]);
@@ -566,6 +587,204 @@ export class Space {
     return best;
   }
 
+  /* Generous fingertip hit-test for midair hand targeting & pulling brain nodes. */
+  hitNear(x: number, y: number, maxRadius = 76) {
+    let best = -1, bd = 1e9;
+    this.camera.updateMatrixWorld();
+    for (let i = 0; i < this.n; i++) {
+      if (this.alpha[i] <= 0.01) continue;
+      const a = this.at(i); if (!a) continue;
+      const d = Math.hypot(a.x - x, a.y - y);
+      const limit = Math.max(maxRadius, a.r + 20);
+      if (d <= limit) {
+        const score = d + a.depth * 0.008;
+        if (score < bd) { bd = score; best = i; }
+      }
+    }
+    return best;
+  }
+
+  setHands(hands: HandData[]) {
+    this.hands = hands;
+    if (hands.length > 0 || this.pullIdx >= 0 || this.returningNodes.size > 0) this.need();
+  }
+
+  private releasePulledNode() {
+    if (this.pullIdx < 0) return;
+    const idx = this.pullIdx;
+    this.returningNodes.set(idx, [this.pullRest.x, this.pullRest.y, this.pullRest.z]);
+    this.pullIdx = -1;
+    this.hooks.pull?.(idx, false, 0);
+  }
+
+  private applyHandGestures(dt: number) {
+    const hands = this.hands;
+    const now = performance.now();
+    const sec = Math.min(0.05, Math.max(0.001, dt / 1000));
+
+    if (!hands.length) {
+      if (!this.handLostAt) this.handLostAt = now;
+      if (now - this.handLostAt > 240) {
+        this.releasePulledNode();
+        if (this.handHover >= 0 && !this.pointer) {
+          this.handHover = -1;
+          if (this.hovered >= 0) { this.hovered = -1; this.hooks.hover(-1); }
+        }
+        this.handPrev.hadPos = false;
+        this.handPrev.hadDual = false;
+      }
+      return;
+    }
+    this.handLostAt = 0;
+
+    const c = this.controls;
+    // Two hands: spread/compress to zoom, shift midpoint to gently orbit
+    if (hands.length >= 2) {
+      this.releasePulledNode();
+      const h0 = hands[0], h1 = hands[1];
+      const dist = Math.hypot(h1.palmCenter[0] - h0.palmCenter[0], h1.palmCenter[1] - h0.palmCenter[1]);
+      const midX = (h0.palmCenter[0] + h1.palmCenter[0]) * 0.5;
+      if (this.handPrev.hadDual) {
+        const dd = dist - this.handPrev.dualDist;
+        if (Math.abs(dd) > 0.002) {
+          this.mine = true; this.anim = null;
+          const cur = this.zoomGoal || this.camera.position.distanceTo(c.target);
+          this.zoomGoal = Math.min(c.maxDistance, Math.max(c.minDistance, cur * Math.pow(0.28, dd * 1.45)));
+        }
+        const dMid = midX - this.handPrev.dualMidX;
+        if (Math.abs(dMid) > 0.002) {
+          this.mine = true; this.anim = null;
+          const off = this.v.copy(this.camera.position).sub(c.target);
+          const r = off.length() || 1;
+          const theta = Math.atan2(off.x, off.z) - dMid * 2.8;
+          const phi = Math.acos(Math.max(-0.99, Math.min(0.99, off.y / r)));
+          off.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.cos(theta));
+          this.camera.position.copy(c.target).add(off);
+        }
+      }
+      this.handPrev.dualDist = dist;
+      this.handPrev.dualMidX = midX;
+      this.handPrev.hadDual = true;
+      this.handPrev.hadPos = false;
+      return;
+    }
+    this.handPrev.hadDual = false;
+
+    // Single hand: open hand targets brain nodes; pinch grabs & pulls a brain node (or orbits empty space)
+    const h = hands[0];
+    const W = Math.max(1, this.host.clientWidth), H = Math.max(1, this.host.clientHeight);
+    const px = h.pinchPoint[0] * W;
+    const py = h.pinchPoint[1] * H;
+    const nx = h.pinchPoint[0] * 2 - 1;
+    const ny = -(h.pinchPoint[1] * 2 - 1);
+
+    if (h.pinching) {
+      if (this.pullIdx < 0) {
+        const hit = this.hitNear(px, py, 78);
+        if (hit >= 0) {
+          this.pullIdx = hit;
+          const savedRest = this.returningNodes.get(hit);
+          if (savedRest) {
+            this.pullRest.set(savedRest[0], savedRest[1], savedRest[2]);
+            this.returningNodes.delete(hit);
+          } else {
+            this.pullRest.set(this.pos[hit * 3], this.pos[hit * 3 + 1], this.pos[hit * 3 + 2]);
+          }
+          this.camera.getWorldDirection(this.pullCamDir);
+          this.pullPlane.setFromNormalAndCoplanarPoint(this.pullCamDir.clone().negate(), this.pullRest);
+          this.ndc.set(nx, ny);
+          this.ray.setFromCamera(this.ndc, this.camera);
+          if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
+            this.pullOffset.set(
+              this.pos[hit * 3] - this.pullHit.x,
+              this.pos[hit * 3 + 1] - this.pullHit.y,
+              this.pos[hit * 3 + 2] - this.pullHit.z,
+            );
+          } else {
+            this.pullOffset.set(0, 0, 0);
+          }
+          this.handHover = hit;
+          if (this.hovered !== hit) { this.hovered = hit; this.hooks.hover(hit); }
+          this.fireCascade([this.pullRest.x, this.pullRest.y, this.pullRest.z], 1.25);
+          this.hooks.pull?.(hit, true, 0);
+        } else if (this.handPrev.hadPos) {
+          // Pinch empty space to orbit the brain smoothly
+          const dx = h.palmCenter[0] - this.handPrev.x;
+          const dy = h.palmCenter[1] - this.handPrev.y;
+          if (Math.abs(dx) > 0.0018 || Math.abs(dy) > 0.0018) {
+            this.mine = true; this.anim = null;
+            const off = this.v.copy(this.camera.position).sub(c.target);
+            const r = off.length() || 1;
+            const theta = Math.atan2(off.x, off.z) - dx * 4.0;
+            let phi = Math.acos(Math.max(-0.99, Math.min(0.99, off.y / r))) - dy * 2.8;
+            phi = Math.max(0.18, Math.min(Math.PI - 0.18, phi));
+            off.set(r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.cos(theta));
+            this.camera.position.copy(c.target).add(off);
+          }
+        }
+      } else {
+        // Actively pulling the grabbed brain node along elastic neural tension
+        this.ndc.set(nx, ny);
+        this.ray.setFromCamera(this.ndc, this.camera);
+        if (this.ray.ray.intersectPlane(this.pullPlane, this.pullHit)) {
+          const desired = this.pullHit.add(this.pullOffset);
+          const delta = desired.sub(this.pullRest);
+          const maxPull = Math.max(85, (this.brainScale || 160) * 0.78);
+          const dist = delta.length();
+          const stretched = dist > 1e-4 ? maxPull * Math.tanh(dist / maxPull) : 0;
+          if (dist > 1e-4) delta.multiplyScalar(stretched / dist);
+          // Lift slightly forward toward the camera as the node is pulled out of the cortex
+          this.camera.getWorldDirection(this.pullCamDir);
+          const tx = this.pullRest.x + delta.x - this.pullCamDir.x * stretched * 0.28;
+          const ty = this.pullRest.y + delta.y - this.pullCamDir.y * stretched * 0.28;
+          const tz = this.pullRest.z + delta.z - this.pullCamDir.z * stretched * 0.28;
+          const k = 1 - Math.exp(-sec * 18);
+          const o = this.pullIdx * 3;
+          this.pos[o] += (tx - this.pos[o]) * k;
+          this.pos[o + 1] += (ty - this.pos[o + 1]) * k;
+          this.pos[o + 2] += (tz - this.pos[o + 2]) * k;
+          this.moved();
+          this.hooks.pull?.(this.pullIdx, true, Math.min(1, stretched / maxPull));
+        }
+      }
+    } else {
+      this.releasePulledNode();
+      const hit = this.hitNear(px, py, 56);
+      if (hit !== this.handHover) {
+        this.handHover = hit;
+        if (!this.pointer && this.hovered !== hit) {
+          this.hovered = hit;
+          this.hooks.hover(hit);
+        }
+      }
+    }
+
+    this.handPrev.x = h.palmCenter[0];
+    this.handPrev.y = h.palmCenter[1];
+    this.handPrev.hadPos = true;
+  }
+
+  private stepPullReturns(dt: number): boolean {
+    if (!this.returningNodes.size) return false;
+    const sec = Math.min(0.05, Math.max(0.001, dt / 1000));
+    const k = 1 - Math.exp(-sec * 11);
+    let any = false;
+    for (const [idx, rest] of this.returningNodes) {
+      if (idx < 0 || idx >= this.n) { this.returningNodes.delete(idx); continue; }
+      const o = idx * 3;
+      const dx = rest[0] - this.pos[o], dy = rest[1] - this.pos[o + 1], dz = rest[2] - this.pos[o + 2];
+      if (Math.hypot(dx, dy, dz) < 0.25) {
+        this.pos[o] = rest[0]; this.pos[o + 1] = rest[1]; this.pos[o + 2] = rest[2];
+        this.returningNodes.delete(idx);
+      } else {
+        this.pos[o] += dx * k; this.pos[o + 1] += dy * k; this.pos[o + 2] += dz * k;
+      }
+      any = true;
+    }
+    if (any) this.moved();
+    return any;
+  }
+
   distFor(r: number) {
     const v = this.camera.fov * Math.PI / 360, hz = Math.atan(Math.tan(v) * this.camera.aspect);
     return Math.max(30, r / Math.sin(Math.min(v, hz)) * 1.18);
@@ -649,10 +868,12 @@ export class Space {
       if (t >= 1) this.anim = null; else flying = true;
     }
     const zooming = this.zoom(dt, still), easing = this.follow(dt) || this.slide(dt);
+    this.applyHandGestures(dt);
+    const springing = this.stepPullReturns(dt);
     this.controls.dampingFactor = still ? this.baseDamping : 1 - Math.pow(1 - this.baseDamping, (dt || 16.667) / 16.667);
     const turning = this.controls.update();
     const pulsing = !still && (!light() || this.hooks.pulsing());
-    const busy = moving || flying || easing || turning || zooming;
+    const busy = moving || flying || easing || turning || zooming || springing || this.hands.length > 0 || this.pullIdx >= 0;
     this.draw(now, dt, busy || asked || !pulsing || now - this.placed > 250);
     if (busy || pulsing) this.ask();
   }
@@ -709,6 +930,12 @@ export class Space {
       for (const m of [this.pmat, this.dmat, this.lmat]) m.uniforms.uWaveAmp.value = 0;
     }
     this.setU("uTime", now / 1000); this.setU("uStill", still ? 1 : 0);
+    let grabPt: Vector3 | null = null;
+    if (this.pullIdx >= 0 && this.pullIdx < this.n) {
+      const o = this.pullIdx * 3;
+      grabPt = this.pullWorld.set(this.pos[o], this.pos[o + 1], this.pos[o + 2]);
+    }
+    this.hands3d.update(this.camera, this.hands, now / 1000, sec, this.host.clientHeight, grabPt, grabPt ? 0 : -1);
     this.renderer.render(this.scene, this.camera);
     if (layout) { this.place(); this.placed = now; }
     this.drawn++;
@@ -836,7 +1063,7 @@ export class Space {
   dispose() {
     this.gone = true; this.sleep();
     this.off.forEach((f) => f()); this.off = [];
-    this.controls.dispose(); this.glow.dispose(); this.ringTex.dispose(); this.ringGeo.dispose();
+    this.controls.dispose(); this.hands3d.dispose(); this.glow.dispose(); this.ringTex.dispose(); this.ringGeo.dispose();
     this.clearBrain();
     this.clearClouds();
     for (const b of this.backdrop) { this.scene.remove(b); b.material.dispose(); }
