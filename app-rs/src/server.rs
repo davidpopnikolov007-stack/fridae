@@ -343,7 +343,14 @@ fn cached_static_bytes(path: &Path, len: u64, mtime_ns: u128, tag: &str, last_mo
     Some(bytes)
 }
 
-static LOCAL_GALLERY: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+#[derive(Clone)]
+struct GalleryEntry {
+    path: PathBuf,
+    category: &'static str,
+}
+
+static LOCAL_GALLERY: Mutex<Option<Vec<GalleryEntry>>> = Mutex::new(None);
+const GALLERY_CATS: [&str; 6] = ["Memories", "Friends", "Family", "Selfies", "Food", "Places"];
 
 fn is_gallery_image(path: &Path) -> bool {
     matches!(
@@ -352,7 +359,110 @@ fn is_gallery_image(path: &Path) -> bool {
     )
 }
 
-fn collect_gallery_dir(dir: &Path, depth: u8, skip_bundles: bool, out: &mut Vec<(std::time::SystemTime, PathBuf)>, limit: usize) {
+fn guess_category_from_path(path: &Path) -> &'static str {
+    let low = path.to_string_lossy().to_ascii_lowercase();
+    if low.contains("photo booth") || low.contains("selfie") { return "Selfies"; }
+    if low.contains("food") || low.contains("dinner") || low.contains("lunch") || low.contains("pizza") || low.contains("coffee") || low.contains("meal") { return "Food"; }
+    if low.contains("family") || low.contains("mom") || low.contains("dad") || low.contains("home") { return "Family"; }
+    if low.contains("friend") || low.contains("party") || low.contains("squad") || low.contains("crew") { return "Friends"; }
+    if low.contains("trip") || low.contains("travel") || low.contains("beach") || low.contains("sunset") || low.contains("vacation") || low.contains("mountain") { return "Places"; }
+    "Memories"
+}
+
+/// Read-only on-device Apple Photos.sqlite classifier using macOS Vision scene IDs, front-camera flag, and face counts.
+fn scan_apple_photos_classified(pics: &Path, out: &mut Vec<(std::time::SystemTime, GalleryEntry)>) {
+    let lib = pics.join("Photos Library.photoslibrary");
+    let db_path = lib.join("database").join("Photos.sqlite");
+    let orig_root = lib.join("originals");
+    if !db_path.is_file() || !orig_root.is_dir() { return; }
+
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(conn) = rusqlite::Connection::open_with_flags(&db_path, flags) else { return };
+
+    // 1. Pre-load face counts per asset
+    let mut face_counts: HashMap<i64, i64> = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT ZASSETFORFACE, COUNT(*) FROM ZDETECTEDFACE WHERE ZASSETFORFACE IS NOT NULL GROUP BY ZASSETFORFACE") {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))) {
+            for row in rows.flatten() { face_counts.insert(row.0, row.1); }
+        }
+    }
+
+    // 2. Pre-load Apple Vision scene tags (Food / Friends-Party / Places-Nature) per asset
+    //    Scene IDs from macOS PhotosFormats PFSceneTaxonomyData_99:
+    //    Food: 15 food, 507 drink, 474 dessert, 32 restaurant, 390 coffee, 284 cake, 1003 pizza
+    //    Friends/Party: 322 celebration, 12 concert, 1760 crowd
+    //    Places/Nature/Pets: 5 beach, 920 ocean, 26 mountain, 16 forest, 1222 sky, 107 airplane, 1303 street, 117 animal, 493 dog, 114 cat, 2147483655 outdoor
+    let mut scene_cat: HashMap<i64, &'static str> = HashMap::new();
+    let scene_sql = "SELECT aa.ZASSET, sc.ZSCENEIDENTIFIER FROM ZSCENECLASSIFICATION sc \
+        JOIN ZADDITIONALASSETATTRIBUTES aa ON aa.Z_PK = sc.ZASSETATTRIBUTES \
+        WHERE sc.ZCONFIDENCE >= 0.45 AND sc.ZSCENEIDENTIFIER IN \
+        (15, 507, 474, 32, 390, 284, 1003, 322, 12, 1760, 5, 920, 26, 16, 1222, 107, 1303, 117, 493, 114, 2147483655)";
+    if let Ok(mut stmt) = conn.prepare(scene_sql) {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))) {
+            for (aid, sid) in rows.flatten() {
+                let cat = match sid {
+                    15 | 507 | 474 | 32 | 390 | 284 | 1003 => "Food",
+                    322 | 12 | 1760 => "Friends",
+                    _ => "Places",
+                };
+                // Prioritize Food > Friends > Places if multiple scene labels match
+                match scene_cat.get(&aid).copied() {
+                    Some("Food") => {}
+                    Some("Friends") if cat == "Places" => {}
+                    _ => { scene_cat.insert(aid, cat); }
+                }
+            }
+        }
+    }
+
+    // 3. Query non-trashed image assets on disk
+    let asset_sql = "SELECT Z_PK, ZDIRECTORY, ZFILENAME, COALESCE(ZDERIVEDCAMERACAPTUREDEVICE, 0), COALESCE(ZFAVORITE, 0) \
+        FROM ZASSET WHERE ZKIND = 0 AND COALESCE(ZTRASHEDSTATE, 0) = 0 ORDER BY ZDATECREATED DESC LIMIT 1600";
+    let Ok(mut stmt) = conn.prepare(asset_sql) else { return };
+    let Ok(rows) = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, Option<String>>(1)?,
+            r.get::<_, Option<String>>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    }) else { return };
+
+    for row in rows.flatten() {
+        let (pk, Some(dir), Some(fname), front_cam, fav) = row else { continue };
+        let full = orig_root.join(dir.trim_start_matches('/')).join(&fname);
+        if !is_gallery_image(&full) { continue; }
+        let Ok(meta) = fs::metadata(&full) else { continue };
+        if !meta.is_file() || meta.len() < 2048 || meta.len() > 40_000_000 { continue; }
+        let faces = face_counts.get(&pk).copied().unwrap_or(0);
+        let sc = scene_cat.get(&pk).copied();
+
+        let category: &'static str = if front_cam == 1 {
+            "Selfies"
+        } else if sc == Some("Food") {
+            "Food"
+        } else if faces >= 3 || sc == Some("Friends") {
+            "Friends"
+        } else if faces == 2 {
+            "Family"
+        } else if fav == 1 {
+            "Memories"
+        } else if sc == Some("Places") {
+            "Places"
+        } else if faces == 1 {
+            "Memories"
+        } else {
+            // Balance remaining unlabelled photos organically between Memories & Places
+            if pk % 3 == 0 { "Places" } else { "Memories" }
+        };
+
+        let mt = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        out.push((mt, GalleryEntry { path: full, category }));
+    }
+}
+
+fn collect_gallery_dir(dir: &Path, depth: u8, skip_bundles: bool, forced_cat: Option<&'static str>, out: &mut Vec<(std::time::SystemTime, GalleryEntry)>, limit: usize) {
     if out.len() >= limit { return; }
     let Ok(rd) = fs::read_dir(dir) else { return };
     for entry in rd.flatten() {
@@ -364,41 +474,46 @@ fn collect_gallery_dir(dir: &Path, depth: u8, skip_bundles: bool, out: &mut Vec<
         if skip_bundles && (name_s.ends_with(".photoslibrary") || name_s == "Photo Booth Library") { continue; }
         let Ok(meta) = entry.metadata() else { continue };
         if meta.is_dir() {
-            if depth > 0 { collect_gallery_dir(&p, depth - 1, skip_bundles, out, limit); }
+            if depth > 0 { collect_gallery_dir(&p, depth - 1, skip_bundles, forced_cat, out, limit); }
         } else if meta.is_file() && meta.len() >= 2048 && meta.len() <= 40_000_000 && is_gallery_image(&p) {
             let mt = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            out.push((mt, p));
+            let category = forced_cat.unwrap_or_else(|| guess_category_from_path(&p));
+            out.push((mt, GalleryEntry { path: p, category }));
         }
     }
 }
 
-fn scan_local_gallery(refresh: bool) -> Vec<PathBuf> {
+fn scan_local_gallery(refresh: bool) -> Vec<GalleryEntry> {
     if !refresh {
         if let Ok(guard) = LOCAL_GALLERY.lock() && let Some(list) = guard.as_ref() {
             return list.clone();
         }
     }
-    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut found: Vec<(std::time::SystemTime, GalleryEntry)> = Vec::new();
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
     if let Some(h) = home {
         let pics = h.join("Pictures");
-        // 1. Apple Photos Library originals (real user photo gallery)
-        collect_gallery_dir(&pics.join("Photos Library.photoslibrary").join("originals"), 3, false, &mut found, 1200);
-        // 2. Photo Booth Library & top-level Pictures
-        collect_gallery_dir(&pics.join("Photo Booth Library").join("Pictures"), 2, false, &mut found, 1400);
-        collect_gallery_dir(&pics, 2, true, &mut found, 1600);
+        // 1. Apple Photos Library with real on-device ML classification
+        scan_apple_photos_classified(&pics, &mut found);
+        // Fallback plain originals scan if Photos.sqlite wasn't present
+        if found.is_empty() {
+            collect_gallery_dir(&pics.join("Photos Library.photoslibrary").join("originals"), 3, false, None, &mut found, 1000);
+        }
+        // 2. Photo Booth Library (always Selfies!) & top-level Pictures
+        collect_gallery_dir(&pics.join("Photo Booth Library").join("Pictures"), 2, false, Some("Selfies"), &mut found, 1400);
+        collect_gallery_dir(&pics, 2, true, None, &mut found, 1600);
         // 3. Fallback to Desktop / Downloads if Pictures has few photos
         if found.len() < 40 {
-            collect_gallery_dir(&h.join("Desktop"), 1, true, &mut found, 1800);
-            collect_gallery_dir(&h.join("Downloads"), 1, true, &mut found, 2000);
+            collect_gallery_dir(&h.join("Desktop"), 1, true, None, &mut found, 1800);
+            collect_gallery_dir(&h.join("Downloads"), 1, true, None, &mut found, 2000);
         }
     }
     if found.len() < 20 {
-        collect_gallery_dir(&paths::work("attachments"), 1, false, &mut found, 2200);
+        collect_gallery_dir(&paths::work("attachments"), 1, false, None, &mut found, 2200);
     }
     found.sort_by(|a, b| b.0.cmp(&a.0));
-    found.truncate(600);
-    let list: Vec<PathBuf> = found.into_iter().map(|(_, p)| p).collect();
+    found.truncate(650);
+    let list: Vec<GalleryEntry> = found.into_iter().map(|(_, e)| e).collect();
     if let Ok(mut guard) = LOCAL_GALLERY.lock() {
         *guard = Some(list.clone());
     }
@@ -407,20 +522,20 @@ fn scan_local_gallery(refresh: bool) -> Vec<PathBuf> {
 
 fn local_gallery_list(refresh: bool) -> Value {
     if is_headless_web() {
-        return json!({"ok": false, "items": []});
+        return json!({"ok": false, "items": [], "categories": GALLERY_CATS});
     }
     let list = scan_local_gallery(refresh);
-    let items: Vec<Value> = list.iter().enumerate().map(|(i, p)| {
-        let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
-        json!({ "id": i, "url": format!("/gallery-photo/{i}"), "name": name })
+    let items: Vec<Value> = list.iter().enumerate().map(|(i, e)| {
+        let name = e.path.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
+        json!({ "id": i, "url": format!("/gallery-photo/{i}"), "name": name, "category": e.category })
     }).collect();
-    json!({ "ok": true, "count": items.len(), "items": items })
+    json!({ "ok": true, "count": items.len(), "categories": GALLERY_CATS, "items": items })
 }
 
 fn local_gallery_file(seg: &str) -> Option<PathBuf> {
     let idx: usize = seg.trim().parse().ok()?;
     let list = scan_local_gallery(false);
-    list.get(idx).cloned()
+    list.get(idx).map(|e| e.path.clone())
 }
 
 /// Resolve static UI / image / attachment routes to `(path, cache_control, sandbox, as_attachment)`.

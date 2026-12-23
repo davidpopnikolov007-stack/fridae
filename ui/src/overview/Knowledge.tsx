@@ -9,6 +9,7 @@ import { wireChips } from "../chat/appTools";
 import { KnowledgeMap, learned, linkKey, shown, type Graph } from "./kmap";
 import { BrainHud } from "./BrainHud";
 import { HoloWorkshop } from "../stark/HoloWorkshop";
+import { mergeMindGraph } from "../stark/brainMind";
 import { pointerMoved, useSlideOn } from "../ui/slide";
 import { Lens, X } from "../ui/icons";
 import { setMode } from "./mode";
@@ -256,7 +257,8 @@ export function Knowledge() {
         if (!g || !Array.isArray(g.notes)) { begun = false; setState("error"); return; }
         if (!g.notes.length) { setState("empty"); return; }
         const view = shown(g); onMap = view.at;
-        const next = new KnowledgeMap(host.current!, view.g, (i) => { if (pickGuardRef.current?.(i)) return; setOpen(i); }, () => {});
+        const enriched = mergeMindGraph(view.g);
+        const next = new KnowledgeMap(host.current!, enriched, (i) => { if (pickGuardRef.current?.(i)) return; setOpen(i); }, () => {});
         km = current = next;
         const ok = await next.start().catch(() => false);
         if (!live || my !== seq) { next.dispose(); if (current === next) current = null; return; }

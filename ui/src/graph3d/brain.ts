@@ -268,14 +268,18 @@ export function buildBrainShell(scale: number): BrainCloudData {
 
 /* Anatomical lobe anchor positions (normalized to brain scale = 1) spread generously across the cortex. */
 const LOBE_SLOTS: [number, number, number][] = [
-  [0.06, 0.14, 0.20],    // 0: Central fronto-parietal cortex (largest cluster)
-  [0.74, 0.08, -0.24],   // 1: Prefrontal cortex (anterior right)
-  [-0.68, -0.02, -0.24], // 2: Occipital-temporal cortex (posterior left)
-  [0.14, -0.34, 0.46],   // 3: Right temporal lobe
-  [-0.14, -0.34, -0.46], // 4: Left temporal lobe
-  [0.54, 0.36, 0.28],    // 5: Superior frontal lobe
-  [-0.62, -0.48, 0.18],  // 6: Cerebellar region
-  [-0.32, 0.42, 0.28],   // 7: Superior parietal lobule
+  [0.06, 0.16, 0.20],    // 0: Central fronto-parietal cortex
+  [0.74, 0.10, -0.22],   // 1: Prefrontal cortex (anterior right)
+  [-0.68, 0.02, -0.22],  // 2: Occipital-temporal cortex (posterior left)
+  [0.18, -0.34, 0.44],   // 3: Right temporal lobe
+  [-0.18, -0.34, -0.44], // 4: Left temporal lobe
+  [0.54, 0.38, 0.26],    // 5: Superior frontal lobe
+  [-0.62, -0.46, 0.18],  // 6: Cerebellar region
+  [-0.34, 0.42, 0.26],   // 7: Superior parietal lobule
+  [0.76, -0.18, 0.22],   // 8: Inferior frontal / orbital cortex
+  [-0.78, 0.24, 0.18],   // 9: Superior occipital lobe
+  [0.34, 0.44, -0.24],   // 10: Medial frontal crown
+  [-0.42, -0.24, 0.42],  // 11: Posterior temporal lobe
 ];
 
 export function brainLobeAnchors(radii: number[]): { at: Float64Array; scale: number } {

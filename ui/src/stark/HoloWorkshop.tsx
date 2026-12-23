@@ -14,6 +14,7 @@ import { labMode, toggleLabMode } from "./StarkHud";
 import { handStatus, stopHands, subscribeHands, toggleHands, type HandData } from "./handTracker";
 import { cipherSignature, useCipherStream, useCipherText } from "./cipher";
 import { BrainGallery } from "./BrainGallery";
+import { mindSentenceFor } from "./brainMind";
 import { playBoot, playComplete, playScan, playTick } from "./sfx";
 
 const summaryCache = new Map<string, string>();
@@ -267,7 +268,8 @@ export function HoloWorkshop({
       const deg = map.degree[nodeIdx] || 0;
       const color = map.colour(nodeIdx);
       const tag = note.kind === "skill" ? "Skill" : place.section || place.category;
-      const cached = summaryCache.get(note.path);
+      const mindSent = mindSentenceFor(note.path);
+      const cached = mindSent || summaryCache.get(note.path);
       const initialSentence = cached || fallbackOneSentence(note, place, deg);
 
       const sig = cipherSignature(note.path || note.title);
