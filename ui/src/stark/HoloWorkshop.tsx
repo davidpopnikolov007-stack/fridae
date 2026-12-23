@@ -13,6 +13,7 @@ import { HOLO_MODELS } from "./holoModels";
 import { labMode, toggleLabMode } from "./StarkHud";
 import { handStatus, stopHands, subscribeHands, toggleHands, type HandData } from "./handTracker";
 import { cipherSignature, useCipherStream, useCipherText } from "./cipher";
+import { BrainGallery } from "./BrainGallery";
 import { playBoot, playComplete, playScan, playTick } from "./sfx";
 
 const summaryCache = new Map<string, string>();
@@ -184,10 +185,14 @@ export function HoloWorkshop({
   map,
   hideRight,
   machine = "",
+  pickGuardRef,
+  onOpenNote,
 }: {
   map: KnowledgeMap;
   hideRight: boolean;
   machine?: string;
+  pickGuardRef?: { current: ((i: number) => boolean) | null };
+  onOpenNote?: (i: number) => void;
 }) {
   // Index -1 = 3D Neural Brain; 0..9 = the 10 Blender-sculpted 3D assemblies
   const [idx, setIdx] = useState(-1);
@@ -336,6 +341,14 @@ export function HoloWorkshop({
           <HoloStageHost modelId={activeModel.id} actionRef={actionRef} stageOutRef={stageRef} onLocked={setLockedIds} />
         </div>
       )}
+
+      <BrainGallery
+        map={map}
+        active={!activeModel && !hideRight}
+        machine={machine}
+        pickGuardRef={pickGuardRef}
+        onOpenNote={onOpenNote}
+      />
 
       {!hideRight && (
         <div class="wk-cipher-stamp" aria-hidden="true">

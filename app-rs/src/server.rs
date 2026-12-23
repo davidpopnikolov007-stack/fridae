@@ -142,6 +142,7 @@ fn content_type_for(path: &Path) -> &'static str {
         "woff2" => "font/woff2",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
+        "heic" | "heif" => "image/heic",
         "gif" => "image/gif",
         "webp" => "image/webp",
         "bmp" => "image/bmp",
@@ -340,6 +341,86 @@ fn cached_static_bytes(path: &Path, len: u64, mtime_ns: u128, tag: &str, last_mo
         entry.raw = Some(bytes.clone());
     }
     Some(bytes)
+}
+
+static LOCAL_GALLERY: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
+
+fn is_gallery_image(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "heic" | "heif" | "gif"
+    )
+}
+
+fn collect_gallery_dir(dir: &Path, depth: u8, skip_bundles: bool, out: &mut Vec<(std::time::SystemTime, PathBuf)>, limit: usize) {
+    if out.len() >= limit { return; }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        if out.len() >= limit { break; }
+        let p = entry.path();
+        let name = entry.file_name();
+        let name_s = name.to_string_lossy();
+        if name_s.starts_with('.') { continue; }
+        if skip_bundles && (name_s.ends_with(".photoslibrary") || name_s == "Photo Booth Library") { continue; }
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            if depth > 0 { collect_gallery_dir(&p, depth - 1, skip_bundles, out, limit); }
+        } else if meta.is_file() && meta.len() >= 2048 && meta.len() <= 40_000_000 && is_gallery_image(&p) {
+            let mt = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            out.push((mt, p));
+        }
+    }
+}
+
+fn scan_local_gallery(refresh: bool) -> Vec<PathBuf> {
+    if !refresh {
+        if let Ok(guard) = LOCAL_GALLERY.lock() && let Some(list) = guard.as_ref() {
+            return list.clone();
+        }
+    }
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
+    if let Some(h) = home {
+        let pics = h.join("Pictures");
+        // 1. Apple Photos Library originals (real user photo gallery)
+        collect_gallery_dir(&pics.join("Photos Library.photoslibrary").join("originals"), 3, false, &mut found, 1200);
+        // 2. Photo Booth Library & top-level Pictures
+        collect_gallery_dir(&pics.join("Photo Booth Library").join("Pictures"), 2, false, &mut found, 1400);
+        collect_gallery_dir(&pics, 2, true, &mut found, 1600);
+        // 3. Fallback to Desktop / Downloads if Pictures has few photos
+        if found.len() < 40 {
+            collect_gallery_dir(&h.join("Desktop"), 1, true, &mut found, 1800);
+            collect_gallery_dir(&h.join("Downloads"), 1, true, &mut found, 2000);
+        }
+    }
+    if found.len() < 20 {
+        collect_gallery_dir(&paths::work("attachments"), 1, false, &mut found, 2200);
+    }
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.truncate(600);
+    let list: Vec<PathBuf> = found.into_iter().map(|(_, p)| p).collect();
+    if let Ok(mut guard) = LOCAL_GALLERY.lock() {
+        *guard = Some(list.clone());
+    }
+    list
+}
+
+fn local_gallery_list(refresh: bool) -> Value {
+    if is_headless_web() {
+        return json!({"ok": false, "items": []});
+    }
+    let list = scan_local_gallery(refresh);
+    let items: Vec<Value> = list.iter().enumerate().map(|(i, p)| {
+        let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("photo");
+        json!({ "id": i, "url": format!("/gallery-photo/{i}"), "name": name })
+    }).collect();
+    json!({ "ok": true, "count": items.len(), "items": items })
+}
+
+fn local_gallery_file(seg: &str) -> Option<PathBuf> {
+    let idx: usize = seg.trim().parse().ok()?;
+    let list = scan_local_gallery(false);
+    list.get(idx).cloned()
 }
 
 /// Resolve static UI / image / attachment routes to `(path, cache_control, sandbox, as_attachment)`.
@@ -575,6 +656,7 @@ fn get(path: &str, url: &str) -> Reply {
         "/api/routines" => send_json(crate::routines::api_get()),
         "/api/agy-fast" => send_json(crate::agy_fast::status()),
         "/api/knowledge-graph" => send_json(crate::knowledge_graph::graph()),
+        "/api/local-gallery" => send_json(local_gallery_list(rc::query_param(url, "refresh").as_deref() == Some("1"))),
         "/api/skills" => send_json(crate::skills::api_get()),
         "/api/remote/host" => send_json(crate::remote_host::api_get()),
         "/api/remote/asks" => send_json(crate::remote_host::asks_waiting()),
@@ -1750,7 +1832,7 @@ fn handle_with_web(mut req: Request, token: &str, web: Option<&crate::web_ui::We
             Err(resp) => { let _ = req.respond(resp); return; }
         }
     } else {
-        let open_file = is_read && (path.starts_with("/fonts/") || path.starts_with("/chunks/") || matches!(path.as_str(), "/logo.png" | "/app.js" | "/app.css" | "/graph3d.js" | "/themes.js"));
+        let open_file = is_read && (path.starts_with("/fonts/") || path.starts_with("/chunks/") || path.starts_with("/gallery-photo/") || matches!(path.as_str(), "/logo.png" | "/app.js" | "/app.css" | "/graph3d.js" | "/themes.js"));
         let given = if !x_token.is_empty() { x_token.as_str() } else { rc::query_param(&url, "t").unwrap_or("") };
         is_local(&req) && (open_file || rc::same(given, token))
     };
@@ -1783,6 +1865,25 @@ fn handle_with_web(mut req: Request, token: &str, web: Option<&crate::web_ui::We
                 && let Some(resp) = serve_media(&path, head_str(&req, "Range"), head_str(&req, "If-Range"), head_only)
             {
                 let _ = req.respond(with_web_stream_headers(resp, web.is_some()));
+                return;
+            }
+            if path.starts_with("/gallery-photo/") && web.is_none() {
+                if let Some(file_path) = local_gallery_file(path.trim_start_matches("/gallery-photo/")) {
+                    let resp = send_file_stream(
+                        file_path,
+                        head_str(&req, "If-None-Match"),
+                        head_str(&req, "Accept-Encoding"),
+                        head_str(&req, "Range"),
+                        head_str(&req, "If-Range"),
+                        "public, max-age=3600",
+                        false,
+                        false,
+                        head_only,
+                    );
+                    let _ = req.respond(resp);
+                } else {
+                    let _ = req.respond(not_found());
+                }
                 return;
             }
             if let Some((file_path, cache_ctl, sandbox, as_attachment)) = resolve_static_file(&path) {
